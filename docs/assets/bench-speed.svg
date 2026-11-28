@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="640" viewBox="0 0 960 640" role="img" aria-label="吞吐与页面加载">
+<title>吞吐与页面加载</title>
+<style>text{font-family:-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;} .m{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Noto Sans Mono CJK SC', monospace;}</style>
+<defs><marker id="aadbac7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#adbac7"/></marker><marker id="af38020" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#f38020"/></marker><marker id="a2aabee" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2aabee"/></marker><marker id="a7c8cff" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7c8cff"/></marker><marker id="a57ab5a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#57ab5a"/></marker><marker id="a768390" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#768390"/></marker>
+<linearGradient id="gOr" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#f38020"/><stop offset="1" stop-color="#f6a04d"/></linearGradient>
+<linearGradient id="gBl" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#2aabee"/><stop offset="1" stop-color="#7c8cff"/></linearGradient>
+</defs>
+<rect width="960" height="640" rx="16" fill="#22272e"/>
+<text x="40" y="50" font-size="24" fill="#e6edf3" text-anchor="start" font-weight="600">吞吐与页面加载: 本服务 vs 网络基线</text>
+<text x="40" y="78" font-size="13" fill="#adbac7" text-anchor="start">2026-11-29。基线是同一台机器直连 speed.cloudflare.com 和 telegram.org 的速度, 用来区分 &quot;网络多快&quot; 和 &quot;本服务多快&quot;。</text>
+<rect x="28.0" y="100" width="444.0" height="520" rx="12" fill="#2d333b" stroke="#444c56" stroke-width="1"/>
+<text x="44.0" y="128" font-size="14" fill="#e6edf3" text-anchor="start" font-weight="600">GitHub Actions 机房 (无代理)</text>
+<text x="44.0" y="156" font-size="12" fill="#768390" text-anchor="start" font-weight="600">吞吐 MB/s (越长越快)</text>
+<text x="44.0" y="184" font-size="12.5" fill="#adbac7" text-anchor="start">上传 本服务 (分片 40MB)</text>
+<rect x="208.0" y="173" width="21.1" height="14" rx="4" fill="url(#gOr)"/>
+<text x="235.112" y="184" font-size="12.5" fill="#e6edf3" text-anchor="start" class="m">8.12</text>
+<text x="44.0" y="214" font-size="12.5" fill="#adbac7" text-anchor="start">上传 基线 CF 测速</text>
+<rect x="208.0" y="203" width="126.7" height="14" rx="4" fill="#2aabee"/>
+<text x="340.672" y="214" font-size="12.5" fill="#e6edf3" text-anchor="start" class="m">48.72</text>
+<text x="44.0" y="244" font-size="12.5" fill="#adbac7" text-anchor="start">下载 本服务 (40MB)</text>
+<rect x="208.0" y="233" width="54.8" height="14" rx="4" fill="url(#gOr)"/>
+<text x="268.808" y="244" font-size="12.5" fill="#e6edf3" text-anchor="start" class="m">21.08</text>
+<text x="44.0" y="274" font-size="12.5" fill="#adbac7" text-anchor="start">下载 基线 CF 测速</text>
+<rect x="208.0" y="263" width="177.4" height="14" rx="4" fill="#2aabee"/>
+<text x="391.45" y="274" font-size="12.5" fill="#e6edf3" text-anchor="start" class="m">68.25</text>
+<text x="44.0" y="304" font-size="12.5" fill="#adbac7" text-anchor="start">下载 基线 telegram.org</text>
+<rect x="208.0" y="293" width="20.0" height="14" rx="4" fill="#7c8cff"/>
+<text x="234.046" y="304" font-size="12.5" fill="#e6edf3" text-anchor="start" class="m">7.71</text>
+<text x="44.0" y="360" font-size="12" fill="#768390" text-anchor="start" font-weight="600">页面加载 LCP 中位数 (越短越快)</text>
+<text x="44.0" y="388" font-size="12" fill="#768390" text-anchor="start">未测得: CF 对机房 IP 的无头浏览器弹出人机质询 (Just a moment),</text>
+<text x="44.0" y="410" font-size="12" fill="#768390" text-anchor="start">页面数据以右侧本机直连为准; 接口请求走 curl, 不受影响。</text>
+<rect x="488.0" y="100" width="444.0" height="520" rx="12" fill="#2d333b" stroke="#444c56" stroke-width="1"/>
+<text x="504.0" y="128" font-size="14" fill="#e6edf3" text-anchor="start" font-weight="600">作者本机 (去掉代理直连)</text>
+<text x="504.0" y="156" font-size="12" fill="#768390" text-anchor="start" font-weight="600">吞吐 MB/s (越长越快)</text>
+<text x="504.0" y="184" font-size="12.5" fill="#adbac7" text-anchor="start">上传 本服务 (分片 40MB)</text>
+<rect x="668.0" y="173" width="3" height="14" rx="4" fill="url(#gOr)"/>
+<text x="677.0" y="184" font-size="12.5" fill="#e6edf3" text-anchor="start" class="m">0.74</text>
+<text x="504.0" y="214" font-size="12.5" fill="#adbac7" text-anchor="start">上传 基线 CF 测速</text>
+<rect x="668.0" y="203" width="15.0" height="14" rx="4" fill="#2aabee"/>
+<text x="689.002" y="214" font-size="12.5" fill="#e6edf3" text-anchor="start" class="m">5.77</text>
+<text x="504.0" y="244" font-size="12.5" fill="#adbac7" text-anchor="start">下载 本服务 (40MB)</text>
+<rect x="668.0" y="233" width="12.7" height="14" rx="4" fill="url(#gOr)"/>
+<text x="686.74" y="244" font-size="12.5" fill="#e6edf3" text-anchor="start" class="m">4.9</text>
+<text x="504.0" y="274" font-size="12.5" fill="#adbac7" text-anchor="start">下载 基线 CF 测速</text>
+<rect x="668.0" y="263" width="8.8" height="14" rx="4" fill="#2aabee"/>
+<text x="682.762" y="274" font-size="12.5" fill="#e6edf3" text-anchor="start" class="m">3.37</text>
+<text x="504.0" y="304" font-size="12.5" fill="#adbac7" text-anchor="start">下载 基线 telegram.org</text>
+<rect x="668.0" y="293" width="4.8" height="14" rx="4" fill="#7c8cff"/>
+<text x="678.836" y="304" font-size="12.5" fill="#e6edf3" text-anchor="start" class="m">1.86</text>
+<text x="504.0" y="360" font-size="12" fill="#768390" text-anchor="start" font-weight="600">页面加载 LCP 中位数 (越短越快)</text>
+<text x="504.0" y="388" font-size="12.5" fill="#adbac7" text-anchor="start">首页 首次</text>
+<rect x="668.0" y="377" width="96.8" height="14" rx="4" fill="url(#gBl)"/>
+<text x="770.8240000000001" y="388" font-size="12.5" fill="#e6edf3" text-anchor="start" class="m">1596 ms</text>
+<text x="504.0" y="418" font-size="12.5" fill="#adbac7" text-anchor="start">首页 重复</text>
+<rect x="668.0" y="407" width="17.5" height="14" rx="4" fill="#57ab5a"/>
+<text x="691.472" y="418" font-size="12.5" fill="#e6edf3" text-anchor="start" class="m">288 ms</text>
+<text x="504.0" y="448" font-size="12.5" fill="#adbac7" text-anchor="start">文件页 首次</text>
+<rect x="668.0" y="437" width="120.8" height="14" rx="4" fill="url(#gBl)"/>
+<text x="794.848" y="448" font-size="12.5" fill="#e6edf3" text-anchor="start" class="m">1992 ms</text>
+<text x="504.0" y="478" font-size="12.5" fill="#adbac7" text-anchor="start">文件页 重复</text>
+<rect x="668.0" y="467" width="58.5" height="14" rx="4" fill="#57ab5a"/>
+<text x="732.4826666666667" y="478" font-size="12.5" fill="#e6edf3" text-anchor="start" class="m">964 ms</text>
+<text x="504.0" y="512" font-size="11.5" fill="#768390" text-anchor="start">首次 = 新上下文无缓存, 重复 = 刷新走 HTTP 缓存</text>
+</svg>

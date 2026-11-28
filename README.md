@@ -184,16 +184,28 @@ node scripts/e2e.mjs             # 端到端冒烟
 
 ## 📊 实测
 
-2026-11-25 线上轻量实测 (Workers Free, 149 次计量请求)。CPU 和 D1 行数来自 Cloudflare GraphQL, 不是推算。
+2026-11-29 线上实测 (Workers Free, 单 Bot 单频道)。主数据在 GitHub Actions 上跑 (机房直连, 无代理), 另在作者本机去掉代理再跑一轮作为第二数据点; 每轮同时测同一台机器直连 speed.cloudflare.com 和 telegram.org 的速度作基线。CPU 和 D1 行数来自 Cloudflare GraphQL, 不是推算。
 
+<p align="center"><img src="docs/assets/bench-speed.svg" width="100%" alt="吞吐与页面加载"></p>
 <p align="center"><img src="docs/assets/bench-ops.svg" width="100%" alt="每个接口的开销"></p>
 <p align="center"><img src="docs/assets/bench-scale.svg" width="100%" alt="读写量与额度"></p>
 
-- 每个请求 CPU 中位数 1 到 6 ms, D1 只在元数据操作时读写, R2 为 0。
-- 下载先见底的是 Workers 请求数 (平均 20 MB 文件约 1.9 TB/天), 大量小文件上传先见底的是 D1 写入 (约 1.6 万个/天)。
-- 单 Bot 单频道约 20 条/分就会被 TG 限流, 量大请加 Bot 和频道。
+| | Actions (基线 CF ↑48.7 / ↓68.3 MB/s) | 本机直连 (基线 CF ↑5.8 / ↓3.4 MB/s) |
+| --- | --- | --- |
+| 上传 40 MB (分片) | 8.12 MB/s | 0.74 MB/s |
+| 下载 40 MB | 21.1 MB/s 平均, 热请求约 45 MB/s | 4.9 MB/s |
+| 元数据接口 p50 | 59 到 81 ms | 600 到 820 ms |
+| 页面首次 / 重复 LCP | CF 对机房无头浏览器质询, 未测得 | 首页 1.6 s / 0.29 s, 文件页 2.0 s / 0.96 s |
 
-完整报告见 [docs/BENCHMARK.md](docs/BENCHMARK.md)。
+- 下载单次热请求可达 CF 基线的约 2/3, 第一次冷请求约 5 s (getFile + 从 TG 拉片)。上传是客户端 → Worker → TG 串行, Worker 到 TG 约 10 MB/s, 单连接上传在 8 到 10 MB/s 封顶。
+- 每个请求 CPU 中位数 1.4 到 3 ms, 一次性上传 14.7 ms、完整下载 11.3 ms 最高; D1 只在元数据操作时读写, R2 为 0。
+- 额度: 下载先见底的是 Workers 请求数 (平均 20 MB 文件约 1.9 TB/天), 大量小文件上传先见底的是 D1 写入 (约 1.6 万个/天)。单 Bot 单频道约 20 条/分会被 TG 限流, 量大请加 Bot 和频道。
+
+完整报告, 代理处理方式和外推模型见 [docs/BENCHMARK.md](docs/BENCHMARK.md)。
+
+### 历史
+
+- [2026-11-25 第一轮实测](docs/history/benchmark-2026-11-25.md): 作者本机经代理测得, 吞吐受代理限制 (约 280 KB/s), CPU 和 D1 行数仍有效。
 
 ## 📚 文档
 
@@ -202,7 +214,8 @@ node scripts/e2e.mjs             # 端到端冒烟
 | [docs/DEPLOY.md](docs/DEPLOY.md) | 图文部署指南: GitHub Actions 一键部署, 手动部署, 升级, 备份 |
 | [docs/TELEGRAM.md](docs/TELEGRAM.md) | 存储小号, 私有频道, Bot 池配置与风控 |
 | [docs/INTEGRATION.md](docs/INTEGRATION.md) | API, WebDAV, PicGo, ShareX, rclone 接入 |
-| [docs/BENCHMARK.md](docs/BENCHMARK.md) | 线上实测报告: 每个接口的耗时, CPU, D1 行数, 额度外推 |
+| [docs/BENCHMARK.md](docs/BENCHMARK.md) | 线上实测报告: 吞吐与网络基线, 页面加载, 每个接口的耗时, CPU, D1 行数, 外推模型 |
+| [docs/history/](docs/history/benchmark-2026-11-25.md) | 历史实测存档 |
 | [docs/QUOTA.md](docs/QUOTA.md) | 每个操作的请求量与 D1 行读写, 免费额度占用 |
 | [docs/COMPARISON.md](docs/COMPARISON.md) | 与 CloudFlare-ImgBed, Teldrive 等方案对比 |
 
@@ -273,6 +286,6 @@ node scripts/e2e.mjs             # 端到端冒烟
 - 回收站默认保留 `TRASH_DAYS` (7) 天, 也可以 `POST /api/v1/fs/purge` 立即彻底删除, 或 `POST /api/v1/fs/trash/empty` 清空。
 - 秒传只认自己或管理员登记的哈希, 受限令牌秒传管理员的文件还要求文件在自己根目录下有引用。服务端不重算哈希, 哈希由上传者自己负责。
 - TG 删除有 48 小时窗口, 回收站默认 7 天: 走回收站的文件, 字节基本都会留在频道里 (只删 D1 记录)。要真删, 删除后立即 `POST /api/v1/fs/purge`。
-- 上传路径的 CPU 时间尚未在线上实测, 部署后用 `wrangler tail` 看 `cpuTime`。
+- 一次性上传 (`POST /api/v1/upload`) 的 CPU 中位数实测 14.7 ms, 超过 Free 的 10 ms 名义上限 (见 [docs/BENCHMARK.md](docs/BENCHMARK.md)), 目前靠 CF 的宽限没有报错; 大文件请走分片上传 (每请求约 3 ms)。
 
 </details>

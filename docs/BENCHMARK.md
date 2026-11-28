@@ -1,69 +1,116 @@
 # 线上实测报告
 
-2026-11-25 在线上 (Workers Free, 自定义域名, 单 Bot 单频道) 跑的一轮轻量实测, 共 149 次计量请求, 上传约 90 MB 到 Telegram, 不到 Free 日额度的 1%。
+2026-11-29 在线上 (Workers Free, 自定义域名, 单 Bot 单频道) 跑了两轮同样的实测:
 
-- 客户端耗时: `scripts/bench.mjs` 在作者本机 (经代理) 测得。
-- Worker CPU, 子请求, D1 行读写: 每类操作独占一个整分钟, 再由 `.github/workflows/bench.yml` 调 `scripts/cfstats.mjs` 从 Cloudflare GraphQL 按分钟取出, 与 CF 后台口径一致。
-- 原始数据: [docs/bench/2026-11-25.json](bench/2026-11-25.json)。
+| 轮次 | 机器 | 网络 | 用途 |
+| --- | --- | --- | --- |
+| **主数据** | GitHub Actions `ubuntu-latest` | 机房直连, 无代理环境变量 | 吞吐, 接口耗时, 配合 CF GraphQL 取 CPU 和 D1 行数 |
+| 第二数据点 | 作者本机 | 去掉所有代理 (见下文) | 吞吐, 接口耗时, 页面加载 |
 
-## 1. 每个接口的开销
+- 每轮约 150 次计量请求, 上传约 90 MB 到 Telegram, 不到 Free 日额度的 1%; 结束时测试目录彻底删除 (`purge` 后 `leftNodes: 0`)。
+- Worker CPU, 子请求, D1 行读写: 每类操作独占一个整分钟, 由 `scripts/cfstats.mjs` 从 Cloudflare GraphQL 按分钟取出, 与 CF 后台口径一致, 和客户端网络无关。
+- 原始数据: [docs/bench/2026-11-29.json](bench/2026-11-29.json) (Actions), [docs/bench/2026-11-29-local.json](bench/2026-11-29-local.json) (本机)。
+- 上一轮 (2026-11-25, 经代理) 已归档到 [docs/history/benchmark-2026-11-25.md](history/benchmark-2026-11-25.md)。
 
-<p align="center"><img src="assets/bench-ops.svg" width="100%" alt="每个接口的开销"></p>
+## 代理与基线
 
-| 接口 | 客户端 p50 | 客户端 p90 | CPU p50 | CPU p99 | D1 行读 / 次 | D1 行写 / 次 |
+上一轮的客户端数字是经代理测的, 下载只有约 280 KB/s, 测的其实是代理。这一轮这样处理:
+
+- **Actions**: 机器上没有代理, 日志里先打印 `env | grep -i _proxy` (本轮输出 "无代理环境变量")。CF Bot Fight Mode 会拦 Node fetch 的 TLS 指纹, 所以接口请求改用 curl (`TRANSPORT=curl`), 耗时取 curl 自己的 `time_total`, 不含起进程。
+- **本机**: `env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY` (含小写和 `NO_PROXY`) 后再跑; curl 带 `--noproxy '*'`, Chromium 带 `--no-proxy-server`。结果里 `proxy_env: false`。系统层的透明代理 / TUN 无法从进程里排除, 所以要看下面的基线。
+- **网络基线**: 同一台机器、同一时刻直连 `speed.cloudflare.com` (下行 25 MB, 上行 10 MB) 和 `telegram.org` (下行 10 MB), 不经过本服务。用它把 "网络本身多快" 和 "本服务多快" 分开: 本服务吞吐 / 基线 才是可以跨机器比较的数字。
+
+## 1. 吞吐与页面加载
+
+<p align="center"><img src="assets/bench-speed.svg" width="100%" alt="吞吐与页面加载"></p>
+
+| | Actions 本服务 | Actions 基线 | 本机 本服务 | 本机 基线 |
+| --- | --- | --- | --- | --- |
+| 上传 (分片 40 MB, 含 init / commit) | **8.12 MB/s** | CF 48.72 MB/s | **0.74 MB/s** | CF 5.77 MB/s |
+| 下载 (完整 40 MB, 4 次平均) | **21.08 MB/s** | CF 68.25, TG 7.71 MB/s | **4.90 MB/s** | CF 3.37, TG 1.86 MB/s |
+| 下载 单次 p50 (热) | 888 ms, 约 45 MB/s | | 7.9 s, 约 5 MB/s | |
+| 接口往返 (stat / Range p50) | 59 / 65 ms | | 669 / 613 ms | |
+
+页面加载 (本机直连, Playwright, 5 轮中位数; 首次 = 全新浏览器上下文, 重复 = 同一上下文刷新):
+
+| 页面 | 首次 LCP | 首次 load | 首次传输 | 重复 LCP | 重复 load | 重复传输 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 按路径 stat | 427 ms | 1522 ms | 1.1 ms | 9.9 ms | 12 | 0 |
-| 列目录 (50 项) | 566 ms | 1150 ms | 1.7 ms | 7.5 ms | 59 | 0 |
-| 模糊搜索 (约 110 节点) | 577 ms | 2098 ms | 1.3 ms | 2.2 ms | 113 | 0 |
-| Range 读 1 KB | 203 ms | 1128 ms | 1.3 ms | 11.9 ms | 约 1 | 0 |
-| 签名直链 /f 300 KB | 960 ms | 2441 ms | 1.1 ms | 8.9 ms | 约 0.4 | 0 |
-| 一次性上传 300 KB | 2690 ms | 5161 ms | 6.3 ms | 19.6 ms | 9 | 5.3 |
-| 分片上传 (每请求, 19 MiB 片) | 3290 ms | 20627 ms | 2.0 ms | 10.6 ms | 3 | 1.5 |
-| 完整下载 40 MB (3 片) | 145 s | 158 s | 6.2 ms | 6.2 ms | 2 | 0 |
+| 首页 `/` | 1596 ms | 1858 ms | 328 KB | 288 ms | 263 ms | 3 KB |
+| 文件页 `/#/files/` | 1992 ms | 1532 ms | 331 KB | 964 ms | 270 ms | 6 KB |
 
 读数说明:
 
-- CPU 中位数都在 1 到 6 ms。p99 超过 10 ms 的只有上传和 Range 首次请求 (冷启动), 本轮 0 错误。
-- 直链和 Range 的 D1 行读小于 1: 分片清单缓存在 isolate 内存里, 命中后不查库。
-- 完整下载 40 MB 用了 145 s, 瓶颈是测试机经代理的带宽 (约 280 KB/s), Worker 只用了 6.2 ms CPU, 6 次子请求 (冷: 每片 getFile + 下载)。
-- 预置阶段连续发了约 20 条 TG 消息后, 单 Bot 单频道返回 429。单频道按每分钟约 20 条规划, 量大就加 Bot 和频道。`bench.mjs` 已带退避重试。
+- **下载** 在 Actions 上单次热请求约 45 MB/s, 是 CF 基线的 66%; 4 次平均 21 MB/s 被第一次冷请求 (要先 getFile 再从 TG 拉, p90 5.6 s) 拉低。比同机直连 telegram.org 还快 (推测是 Worker 到 TG 的链路比机房到 telegram.org 好)。本机下载 4.9 MB/s 高于同机 CF 基线 (3.37), 说明本机瓶颈在本地出口而不在服务。
+- **上传** 是串行的两段: 客户端 → Worker, Worker → Telegram Bot API, 片收完 TG 回执后才返回。Actions 上 8.12 MB/s, 为基线的 17%; 本机 0.74 MB/s, 为基线的 13%。
+- **页面**: 首次约 330 KB (JS + CSS + 字体), LCP 1.6 到 2 s, 其中 TTFB 约 0.45 s。重复打开 `/assets/*` 全部走浏览器缓存, 只传 3 到 6 KB; 文件页重复 LCP 近 1 s, 是等目录接口返回 (本机到 CF 一次往返约 0.6 s)。
+- **Actions 上的页面加载没有数据**: CF 对机房 IP 上的无头 Chrome 弹出人机质询 (Just a moment), `scripts/bench-page.mjs` 会识别并报错, 该步骤 `continue-on-error`, 不影响接口数据。要在 Actions 上测页面, 需要在 CF WAF 里对该 UA 跳过质询。
 
-## 2. 读写量与额度的关系
+## 2. 每个接口的开销
+
+<p align="center"><img src="assets/bench-ops.svg" width="100%" alt="每个接口的开销"></p>
+
+| 接口 | Actions p50 | Actions p90 | 本机 p50 | CPU p50 | CPU p99 | D1 行读 / 次 | D1 行写 / 次 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 按路径 stat | 59 ms | 102 ms | 669 ms | 1.4 ms | 19.4 ms | 12 | 0 |
+| 列目录 (50 项) | 70 ms | 92 ms | 817 ms | 2.3 ms | 5.1 ms | 60 | 0 |
+| 模糊搜索 | 81 ms | 232 ms | 604 ms | 3.1 ms | 10.1 ms | 约节点总数 | 0 |
+| Range 读 1 KB | 65 ms | 118 ms | 613 ms | 2.2 ms | 14.4 ms | 约 6 | 0 |
+| 签名直链 /f 300 KB | 65 ms | 134 ms | 1251 ms | 3.1 ms | 7.4 ms | 约 5 | 0 |
+| 一次性上传 300 KB | 885 ms | 1059 ms | 3016 ms | 14.7 ms | 25.2 ms | 23 | 5.3 |
+| 分片上传 (每请求, 19 MiB 片) | 875 ms | 2073 ms | 4602 ms | 3.0 ms | 6.6 ms | 3.3 | 1.5 |
+| 完整下载 40 MB (3 片) | 888 ms | 5559 ms | 7893 ms | 11.3 ms | 12.3 ms | 14 | 0 |
+
+- 本轮 0 错误, 0 次 429 重试。
+- 一次性上传的 CPU 中位数 14.7 ms, 超过 Free 的 10 ms 名义上限 (上一轮 6.3 ms); CF 对单次超限有宽限, 本轮没有报错, 但这是最接近上限的接口, 已记入已知限制。
+- 搜索阶段和收尾清理落在同一分钟, CF 计数混入了删除请求, 行数按上一轮 (约等于节点总数) 计。Range 的少量写入同理来自同分钟的后台请求。
+
+## 3. 外推模型
+
+**时间** (单连接, 客户端带宽 v_c, 即上面的基线):
+
+- 下载 S MB: `T ≈ t_冷 + S / v`, 冷启动 t_冷 约 5 s (只有第一次, 之后命中 isolate 内存里的分片清单缓存), v 取 v_c 的约 66% (Actions 实测)。本机 v_c 只有约 3 到 5 MB/s, 所以 1 GB 约 3.5 分钟; Actions 上 1 GB 约 25 到 50 s。
+- 上传 S MB (n = ⌈S / 19 MiB⌉ 片): `T ≈ (n + 2) · RTT + S · (1 / v_c + 1 / v_tg)`。由 Actions 数据反推 Worker → TG 约 10 MB/s, 所以客户端带宽再高, 单连接上传也在 8 到 10 MB/s 封顶 (1 GB 约 2 分钟); 本机 0.74 MB/s 时 1 GB 约 23 分钟。
+
+**额度** (Free: Workers 10 万请求/天, D1 500 万行读/天, 10 万行写/天, 每请求 CPU 10 ms), 按上表单价线性外推:
 
 <p align="center"><img src="assets/bench-scale.svg" width="100%" alt="读写量与额度"></p>
 
-按上表单价线性外推 (Free: Workers 10 万请求/天, D1 500 万行读/天, 10 万行写/天, 每请求 CPU 10 ms):
-
 | 每多 | Workers 请求 | D1 行读 | D1 行写 | TG 消息 |
 | --- | --- | --- | --- | --- |
-| 下载 1 个文件 (≤ 912 MiB) | 1 | ≤ 2 | 0 | 0 |
-| 下载 1 GB, 平均 2 MB 文件 | 512 | ≤ 1024 | 0 | 0 |
-| 下载 1 GB, 平均 20 MB 文件 | 51 | ≤ 102 | 0 | 0 |
-| 打开 1 次目录 (N 项) | 1 | N + 9 | 0 | 0 |
+| 下载 1 个文件 (≤ 912 MiB) | 1 | 约 5 | 0 | 0 |
+| 下载 1 GB, 平均 2 MB 文件 | 512 | 约 2.6 k | 0 | 0 |
+| 下载 1 GB, 平均 20 MB 文件 | 51 | 约 260 | 0 | 0 |
+| 打开 1 次目录 (N 项) | 1 | N + 10 | 0 | 0 |
 | 搜索 1 次 | 1 | 约节点总数 | 0 | 0 |
-| 上传 1 个小文件 (< 19 MiB) | 1 | 约 9 | 约 6 | 1 |
-| 上传 1 个大文件 (n 片) | n + 2 | 约 9 | 约 6 | n |
-| 上传 1 GB, 平均 2 MB 文件 | 512 | 约 4.6 k | 约 3.1 k | 512 |
+| 上传 1 个小文件 (< 19 MiB) | 1 | 约 23 | 约 6 | 1 |
+| 上传 1 个大文件 (n 片) | n + 2 | 约 16 (3 片时) | 约 8 | n |
 
 能撑多少 (只看 Free):
 
 - **下载**: 先见底的是 Workers 请求数。平均 20 MB 时约 1.9 TB/天, 平均 2 MB 图片时约 195 GB/天。
-- **上传**: 小文件先见底的是 D1 写入, 约 1.6 万个文件/天 (2 MB 图片约 32 GB/天); 大文件看请求数和 TG 频道速率。
-- **D1 读** 和 **R2** 基本可以忽略。搜索按令牌限频, 每分钟 6 次。
+- **上传**: 小文件先见底的是 D1 写入, 约 1.6 万个文件/天 (2 MB 图片约 32 GB/天); 大文件看请求数和 TG 频道速率 (单频道约 20 条/分)。
+- **D1 读** 和 **R2** 基本可以忽略。
 
-## 3. 日常场景
+## 4. 日常场景
 
 <p align="center"><img src="assets/bench-budget.svg" width="100%" alt="日常场景的日用量"></p>
 
-每天下载 100 GB, 上传 10 GB, 平均文件 20 MB, 再打开 500 次目录: Workers 请求约 8.2 k (8.2%), D1 行读约 4.4 万 (0.9%), D1 行写约 3.1 k (3.1%), R2 为 0。
+每天下载 100 GB, 上传 10 GB, 平均文件 20 MB, 再打开 500 次目录: Workers 请求约 8.2 k (8.2%), D1 行读约 6.8 万 (1.4%), D1 行写约 3.1 k (3.1%), R2 为 0。按 Actions 实测吞吐, 单连接传完约需下载 1.3 小时, 上传 0.4 小时。
 
 ## 复现
 
 ```bash
-# 1. 在自己机器上跑 (CF 会对 GitHub Actions 机房 IP 的 node 请求弹人机验证)
-BASE=https://你的域名 ADMIN=你的ADMIN_TOKEN node scripts/bench.mjs > bench-client.json
-# 2. 用 CF 令牌取统计 (令牌需 "账户分析 读取")
-gh workflow run bench.yml -f client="$(base64 -w0 bench-client.json)"
+# 1. Actions 上跑 (推荐, 没有代理; 接口 + 页面 + CF 统计一次完成, 结果在 artifact "bench")
+gh run download "$(gh run list -w Bench -L1 --json databaseId -q '.[0].databaseId')" -n bench -D /tmp/bench  # 先 gh workflow run bench.yml 并等它跑完
+# 2. 本机第二数据点: 去掉代理
+env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u http_proxy -u https_proxy -u all_proxy -u NO_PROXY -u no_proxy \
+  BASE=https://你的域名 ADMIN=你的ADMIN_TOKEN TRANSPORT=curl RUNNER=local-noproxy node scripts/bench.mjs > bench-client.json
+env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u http_proxy -u https_proxy -u all_proxy \
+  BASE=https://你的域名 ADMIN=你的ADMIN_TOKEN CHROME=/usr/bin/chromium node scripts/bench-page.mjs 5 > bench-page.json
+jq -s '.[0] + {page: .[1]}' bench-client.json bench-page.json > docs/bench/<日期>-local.json
+# 3. 本机结果也想要 CF 统计时: gh workflow run bench.yml -f client="$(base64 -w0 bench-client.json)"
+# 4. 重画图: 取 docs/bench/ 下最新一轮
+PYTHONPATH=docs/assets/src python3 docs/assets/src/bench.py
 ```
 
-压测数据放在 `/bench-<时间戳>` 下, 结束时移进回收站, 每日维护会回收。
+`bench.mjs` 每阶段等到整分钟才开始, 两轮不要同时跑, 否则按分钟取的 CF 统计会混在一起。压测数据放在 `/bench-<时间戳>` 下, 结束时彻底删除。

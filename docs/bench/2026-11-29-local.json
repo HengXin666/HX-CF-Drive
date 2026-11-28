@@ -1,0 +1,392 @@
+{
+  "base": "https://cfdb.woa.qzz.io",
+  "prefix": "/bench-20261128-1749",
+  "started": "2026-11-28T17:49:43.465Z",
+  "runner": "local-noproxy",
+  "transport": "curl",
+  "proxy_env": false,
+  "retries": 0,
+  "baseline": {
+    "cf_down": {
+      "requests": 2,
+      "bytes": 52428800,
+      "sent": 0,
+      "total_ms": 14817,
+      "mbps": 3.37
+    },
+    "cf_up": {
+      "requests": 2,
+      "bytes": 0,
+      "sent": 20971520,
+      "total_ms": 3469,
+      "mbps": 5.77
+    },
+    "tg_down": {
+      "requests": 2,
+      "bytes": 20971520,
+      "sent": 0,
+      "total_ms": 10767,
+      "mbps": 1.86
+    }
+  },
+  "purge": {
+    "nodes": 67,
+    "blobs": 13,
+    "tgDeletes": 17,
+    "tgCalls": 4,
+    "tgExpired": 0,
+    "tgFailed": 0,
+    "leftNodes": 0,
+    "leftBlobs": 0,
+    "more": 0
+  },
+  "phases": [
+    {
+      "key": "stat",
+      "label": "按路径 stat",
+      "minute": "2026-11-28T17:52:00Z",
+      "requests": 30,
+      "p50": 669,
+      "p90": 798,
+      "bytes": 8010,
+      "sent": 0,
+      "total_ms": 19051,
+      "down_mbps": 0,
+      "up_mbps": 0
+    },
+    {
+      "key": "list",
+      "label": "列目录 (50 项)",
+      "minute": "2026-11-28T17:53:00Z",
+      "requests": 30,
+      "p50": 817,
+      "p90": 1123,
+      "bytes": 334020,
+      "sent": 0,
+      "total_ms": 25263,
+      "down_mbps": 0.01,
+      "up_mbps": 0
+    },
+    {
+      "key": "upload_small",
+      "label": "一次性上传 300KB",
+      "minute": "2026-11-28T17:54:00Z",
+      "requests": 10,
+      "p50": 3016,
+      "p90": 3425,
+      "bytes": 7840,
+      "sent": 3072000,
+      "total_ms": 28025,
+      "down_mbps": 0,
+      "up_mbps": 0.1
+    },
+    {
+      "key": "upload_chunk",
+      "label": "分片上传 40MB (init+3 片+commit)",
+      "minute": "2026-11-28T17:55:00Z",
+      "requests": 10,
+      "p50": 4602,
+      "p90": 30254,
+      "bytes": 3378,
+      "sent": 83886080,
+      "total_ms": 108707,
+      "down_mbps": 0,
+      "up_mbps": 0.74
+    },
+    {
+      "key": "download",
+      "label": "完整下载 40MB",
+      "minute": "2026-11-28T17:57:00Z",
+      "requests": 4,
+      "p50": 7893,
+      "p90": 11254,
+      "bytes": 167772160,
+      "sent": 0,
+      "total_ms": 32680,
+      "down_mbps": 4.9,
+      "up_mbps": 0
+    },
+    {
+      "key": "range",
+      "label": "Range 读 1KB",
+      "minute": "2026-11-28T17:58:00Z",
+      "requests": 30,
+      "p50": 613,
+      "p90": 1222,
+      "bytes": 30720,
+      "sent": 0,
+      "total_ms": 19751,
+      "down_mbps": 0,
+      "up_mbps": 0
+    },
+    {
+      "key": "link",
+      "label": "签名直链 /f 300KB",
+      "minute": "2026-11-28T17:59:00Z",
+      "requests": 30,
+      "p50": 1251,
+      "p90": 1702,
+      "bytes": 9216000,
+      "sent": 0,
+      "total_ms": 36977,
+      "down_mbps": 0.24,
+      "up_mbps": 0
+    },
+    {
+      "key": "search",
+      "label": "模糊搜索",
+      "minute": "2026-11-28T18:00:00Z",
+      "requests": 5,
+      "p50": 604,
+      "p90": 916,
+      "bytes": 58465,
+      "sent": 0,
+      "total_ms": 3456,
+      "down_mbps": 0.02,
+      "up_mbps": 0
+    }
+  ],
+  "page": {
+    "base": "https://cfdb.woa.qzz.io",
+    "at": "2026-11-28T18:01:46.317Z",
+    "runner": "local-noproxy",
+    "pages": [
+      {
+        "path": "/",
+        "runs": 5,
+        "first": {
+          "ttfb": 488,
+          "dcl": 1621,
+          "load": 1858,
+          "lcp": 1596,
+          "transfer_kb": 328,
+          "requests": 11,
+          "cached": 0
+        },
+        "repeat": {
+          "ttfb": 218,
+          "dcl": 262,
+          "load": 263,
+          "lcp": 288,
+          "transfer_kb": 3,
+          "requests": 11,
+          "cached": 5
+        },
+        "raw": {
+          "first": [
+            {
+              "ttfb": 628,
+              "dcl": 1621,
+              "load": 2317,
+              "lcp": 1596,
+              "transfer_kb": 328,
+              "requests": 11,
+              "cached": 0
+            },
+            {
+              "ttfb": 410,
+              "dcl": 1463,
+              "load": 1464,
+              "lcp": 1496,
+              "transfer_kb": 328,
+              "requests": 11,
+              "cached": 0
+            },
+            {
+              "ttfb": 488,
+              "dcl": 1857,
+              "load": 1858,
+              "lcp": 1904,
+              "transfer_kb": 327,
+              "requests": 11,
+              "cached": 0
+            },
+            {
+              "ttfb": 1024,
+              "dcl": 3253,
+              "load": 3254,
+              "lcp": 3288,
+              "transfer_kb": 328,
+              "requests": 11,
+              "cached": 0
+            },
+            {
+              "ttfb": 426,
+              "dcl": 1414,
+              "load": 1682,
+              "lcp": 1252,
+              "transfer_kb": 327,
+              "requests": 11,
+              "cached": 0
+            }
+          ],
+          "repeat": [
+            {
+              "ttfb": 409,
+              "dcl": 789,
+              "load": 789,
+              "lcp": 816,
+              "transfer_kb": 3,
+              "requests": 11,
+              "cached": 5
+            },
+            {
+              "ttfb": 218,
+              "dcl": 229,
+              "load": 230,
+              "lcp": 252,
+              "transfer_kb": 3,
+              "requests": 11,
+              "cached": 5
+            },
+            {
+              "ttfb": 495,
+              "dcl": 511,
+              "load": 512,
+              "lcp": 536,
+              "transfer_kb": 3,
+              "requests": 11,
+              "cached": 5
+            },
+            {
+              "ttfb": 196,
+              "dcl": 208,
+              "load": 209,
+              "lcp": 232,
+              "transfer_kb": 3,
+              "requests": 11,
+              "cached": 5
+            },
+            {
+              "ttfb": 201,
+              "dcl": 262,
+              "load": 263,
+              "lcp": 288,
+              "transfer_kb": 3,
+              "requests": 11,
+              "cached": 5
+            }
+          ]
+        }
+      },
+      {
+        "path": "/#/files/",
+        "runs": 5,
+        "first": {
+          "ttfb": 414,
+          "dcl": 1532,
+          "load": 1532,
+          "lcp": 1992,
+          "transfer_kb": 331,
+          "requests": 18,
+          "cached": 0
+        },
+        "repeat": {
+          "ttfb": 208,
+          "dcl": 268,
+          "load": 270,
+          "lcp": 964,
+          "transfer_kb": 6,
+          "requests": 18,
+          "cached": 5
+        },
+        "raw": {
+          "first": [
+            {
+              "ttfb": 658,
+              "dcl": 1532,
+              "load": 1532,
+              "lcp": 1992,
+              "transfer_kb": 331,
+              "requests": 18,
+              "cached": 0
+            },
+            {
+              "ttfb": 590,
+              "dcl": 1237,
+              "load": 1238,
+              "lcp": 1924,
+              "transfer_kb": 331,
+              "requests": 18,
+              "cached": 0
+            },
+            {
+              "ttfb": 410,
+              "dcl": 1187,
+              "load": 1187,
+              "lcp": 1672,
+              "transfer_kb": 331,
+              "requests": 18,
+              "cached": 0
+            },
+            {
+              "ttfb": 403,
+              "dcl": 2309,
+              "load": 2309,
+              "lcp": 3044,
+              "transfer_kb": 331,
+              "requests": 18,
+              "cached": 0
+            },
+            {
+              "ttfb": 414,
+              "dcl": 1919,
+              "load": 1920,
+              "lcp": 2588,
+              "transfer_kb": 331,
+              "requests": 18,
+              "cached": 0
+            }
+          ],
+          "repeat": [
+            {
+              "ttfb": 248,
+              "dcl": 268,
+              "load": 270,
+              "lcp": 1072,
+              "transfer_kb": 6,
+              "requests": 18,
+              "cached": 5
+            },
+            {
+              "ttfb": 208,
+              "dcl": 594,
+              "load": 594,
+              "lcp": 988,
+              "transfer_kb": 6,
+              "requests": 18,
+              "cached": 5
+            },
+            {
+              "ttfb": 201,
+              "dcl": 216,
+              "load": 217,
+              "lcp": 964,
+              "transfer_kb": 6,
+              "requests": 18,
+              "cached": 5
+            },
+            {
+              "ttfb": 475,
+              "dcl": 493,
+              "load": 494,
+              "lcp": 872,
+              "transfer_kb": 6,
+              "requests": 18,
+              "cached": 5
+            },
+            {
+              "ttfb": 200,
+              "dcl": 215,
+              "load": 216,
+              "lcp": 608,
+              "transfer_kb": 6,
+              "requests": 18,
+              "cached": 5
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
