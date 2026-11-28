@@ -37,6 +37,8 @@ jobs:
           BASE: ${{ inputs.base || vars.PUBLIC_URL }}
           ADMIN: ${{ secrets.ADMIN_TOKEN }}
           RUNNER: github-actions
+          # CF Bot Fight Mode 会拦 Node fetch 的 TLS 指纹, 改用 curl 发请求 (部署冒烟也是 curl)
+          TRANSPORT: curl
         run: |
           [ -n "$BASE" ] || { echo "::error::缺少 base 或 vars.PUBLIC_URL"; exit 1; }
           env | grep -i _proxy || echo "无代理环境变量"

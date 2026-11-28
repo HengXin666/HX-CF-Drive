@@ -4,6 +4,10 @@
 //   BASE=https://... ADMIN=... node scripts/bench.mjs > bench-client.json
 // 总量约 260 次请求, 上传约 90MB 到 TG, 不到 Free 日额度的 1%。结束时彻底删除测试目录 /bench-<日期>
 import crypto from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 for (const k of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']) {
   if (process.env[k]) { console.error(`! 检测到 ${k}, 已忽略 (Node fetch 默认不走代理; 结果里记为 proxy_env)`); }
@@ -28,16 +32,50 @@ async function call(method, path, body, headers = {}) {
     }
   }
 }
+// 传输方式: fetch (默认) 或 curl。CF 的 Bot Fight Mode 会给 Node fetch (undici) 的 TLS 指纹弹人机验证,
+// GitHub Actions 上用 TRANSPORT=curl (和部署冒烟一样), 耗时取 curl 自己的 time_total, 不含起进程的时间
+const TRANSPORT = process.env.TRANSPORT ?? 'fetch';
+const TMP = mkdtempSync(join(tmpdir(), 'bench-'));
+process.on('exit', () => rmSync(TMP, { recursive: true, force: true }));
+let seq = 0;
+async function http(method, url, headers, body) {
+  if (TRANSPORT !== 'curl') {
+    const t = performance.now();
+    const r = await fetch(url, { method, headers, body, redirect: 'follow' });
+    const buf = Buffer.from(await r.arrayBuffer());
+    return { status: r.status, buf, ms: performance.now() - t };
+  }
+  const id = ++seq;
+  const out = join(TMP, `o${id}`);
+  const args = ['-sS', '-L', '--noproxy', '*', '-X', method, '-o', out, '-w', '%{http_code} %{time_total}'];
+  for (const [k, v] of Object.entries(headers)) if (v !== '') args.push('-H', `${k}: ${v}`);
+  let bodyFile;
+  if (body instanceof FormData) {
+    for (const [k, v] of body.entries()) {
+      bodyFile = join(TMP, `f${id}-${v.name}`);
+      writeFileSync(bodyFile, Buffer.from(await v.arrayBuffer()));
+      args.push('-F', `${k}=@${bodyFile};type=${v.type || 'application/octet-stream'};filename=${v.name}`);
+    }
+  } else if (body !== undefined && body !== null) {
+    bodyFile = join(TMP, `b${id}`);
+    writeFileSync(bodyFile, body);
+    args.push('--data-binary', `@${bodyFile}`);
+  }
+  args.push(url);
+  const w = await new Promise((ok, no) => execFile('curl', args, { maxBuffer: 1 << 20 }, (e, so) => (e ? no(e) : ok(so))));
+  const [code, secs] = String(w).trim().split(' ');
+  const buf = readFileSync(out);
+  rmSync(out, { force: true });
+  if (bodyFile) rmSync(bodyFile, { force: true });
+  return { status: Number(code), buf, ms: Number(secs) * 1000 };
+}
+
 async function call1(method, path, body, headers = {}) {
   const isJson = body && !(body instanceof Uint8Array) && !(body instanceof FormData);
-  const t = performance.now();
-  const r = await fetch(path.startsWith('http') ? path : BASE + path, {
-    method,
-    headers: { ...H, ...(isJson ? { 'Content-Type': 'application/json' } : {}), ...headers },
-    body: isJson ? JSON.stringify(body) : body,
-  });
-  const buf = Buffer.from(await r.arrayBuffer());
-  const ms = performance.now() - t;
+  const r = await http(method, path.startsWith('http') ? path : BASE + path,
+    { ...H, ...(isJson ? { 'Content-Type': 'application/json' } : {}), ...headers }, isJson ? JSON.stringify(body) : body);
+  const buf = r.buf;
+  const ms = r.ms;
   if (r.status >= 400) throw new Error(`${method} ${path} ${r.status} ${buf.toString().slice(0, 200)}`);
   let json;
   try { json = JSON.parse(buf.toString()); } catch {}
@@ -48,7 +86,8 @@ async function call1(method, path, body, headers = {}) {
 // 等到下一个整分钟再开始, 每阶段独占一分钟
 async function phase(key, label, n, fn) {
   const now = Date.now();
-  await sleep(60000 - (now % 60000) + 500);
+  // BENCH_FAST=1: 本地试跑脚本时不等整分钟 (这样取不到按分钟的 CF 统计)
+  if (!process.env.BENCH_FAST) await sleep(60000 - (now % 60000) + 500);
   const start = new Date(Date.now() - 500).toISOString();
   const ms = [];
   let bytes = 0, sent = 0, total = 0;
@@ -73,11 +112,9 @@ async function baseline() {
     try {
       let bytes = 0, sent = 0, ms = 0;
       for (let i = 0; i < n; i++) {
-        const t = performance.now();
-        const r = await fetch(url, { ...init, headers: { 'User-Agent': UA, ...(init?.headers ?? {}) } });
-        const b = Buffer.from(await r.arrayBuffer());
+        const r = await http(init?.method ?? 'GET', url, { 'User-Agent': UA, ...(init?.headers ?? {}) }, init?.body);
         if (r.status >= 400) throw new Error(`HTTP ${r.status}`);
-        ms += performance.now() - t; bytes += b.length; sent += init?.body?.length ?? 0;
+        ms += r.ms; bytes += r.buf.length; sent += init?.body?.length ?? 0;
       }
       out[name] = { requests: n, bytes, sent, total_ms: Math.round(ms), mbps: +(((sent || bytes) / MB) / (ms / 1000)).toFixed(2) };
     } catch (e) { out[name] = { error: String(e.message ?? e) }; }
@@ -86,7 +123,7 @@ async function baseline() {
   await timed('cf_down', 'https://speed.cloudflare.com/__down?bytes=26214400');
   await timed('cf_up', 'https://speed.cloudflare.com/__up', { method: 'POST', body: crypto.randomBytes(10 * MB) });
   // Telegram 自己的下载服务器 (Telegram Desktop 安装包, 只取前 10 MB)
-  await timed('tg_down', 'https://telegram.org/dl/desktop/linux', { headers: { Range: `bytes=0-${10 * MB - 1}` }, redirect: 'follow' });
+  await timed('tg_down', 'https://telegram.org/dl/desktop/linux', { headers: { Range: `bytes=0-${10 * MB - 1}` } });
   return out;
 }
 
@@ -135,5 +172,5 @@ await phase('search', '模糊搜索', 5, () => call('GET', '/api/v1/fs/search?q=
 const root = (await call('GET', `/api/v1/fs/stat?path=${P}`)).json.node.id;
 await call('POST', '/api/v1/fs/delete', { id: root });
 const purge = (await call('POST', '/api/v1/fs/purge', { id: root })).json;
-console.log(JSON.stringify({ base: BASE, prefix: P, started, runner: process.env.RUNNER ?? 'local', proxy_env: ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY'].some((k) => process.env[k] || process.env[k.toLowerCase()]),
+console.log(JSON.stringify({ base: BASE, prefix: P, started, runner: process.env.RUNNER ?? 'local', transport: TRANSPORT, proxy_env: ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY'].some((k) => process.env[k] || process.env[k.toLowerCase()]),
   retries, baseline: net, purge, phases }, null, 2));
