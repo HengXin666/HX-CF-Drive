@@ -24,6 +24,14 @@ const measure = (p) => p.evaluate(() => new Promise((ok) => {
   }, 300);
 }));
 
+// 先等 load (最多 60s), 再尽量等网络空闲 (最多 10s); 机房 IP 可能被 CF 质询, 质询页单独标出来而不是当成正常加载
+async function open(p, nav) {
+  await nav({ waitUntil: 'load', timeout: 60000 });
+  await p.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+  const title = await p.title();
+  if (/just a moment|attention required|请稍候/i.test(title)) throw new Error(`被 CF 质询拦下: ${title}`);
+}
+
 async function run(path, auth) {
   const first = [], repeat = [];
   for (let i = 0; i < N; i++) {
@@ -31,10 +39,10 @@ async function run(path, auth) {
     if (auth) await ctx.addInitScript((t) => { localStorage.setItem('hxd_token', t); localStorage.setItem('hxd_view', 'list'); }, process.env.ADMIN);
     const p = await ctx.newPage();
     // 首次: 全新上下文, 没有 HTTP 缓存 / Service Worker
-    await p.goto(BASE + path, { waitUntil: 'networkidle' });
+    await open(p, (o) => p.goto(BASE + path, o));
     first.push(await measure(p));
     // 重复: 同一上下文刷新, /assets/* 带 immutable 走浏览器缓存
-    await p.reload({ waitUntil: 'networkidle' });
+    await open(p, (o) => p.reload(o));
     repeat.push(await measure(p));
     await ctx.close();
   }

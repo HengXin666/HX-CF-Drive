@@ -45,6 +45,8 @@ jobs:
           node scripts/bench.mjs > bench-client.json
       - name: 页面加载实测 (Playwright)
         if: inputs.client == ''
+        # 页面实测失败 (如机房 IP 被质询) 不影响接口数据上传
+        continue-on-error: true
         env:
           BASE: ${{ inputs.base || vars.PUBLIC_URL }}
           ADMIN: ${{ secrets.ADMIN_TOKEN }}
@@ -68,7 +70,7 @@ jobs:
           # GraphQL 的分钟数据有几分钟延迟
           sleep 180
           node scripts/cfstats.mjs bench-client.json > bench.json
-          [ -f bench-page.json ] && jq -s '.[0] + {page: .[1]}' bench.json bench-page.json > bench-all.json && mv bench-all.json bench.json
+          [ -s bench-page.json ] && jq -s '.[0] + {page: .[1]}' bench.json bench-page.json > bench-all.json && mv bench-all.json bench.json
           cat bench.json
       - uses: actions/upload-artifact@v4
         with:
