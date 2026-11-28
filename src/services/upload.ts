@@ -385,17 +385,26 @@ export function multipartBoundary(ct: string): string {
 }
 
 /**
- * 在字节里找 needle (以 "\r\n" 或 "--" 开头的分隔线)。不用 nodejs_compat 的 Buffer.indexOf:
- * 它是 JS 实现的 polyfill, 新 isolate 里第一次用要先初始化; 换掉它之后 multipart 每请求少了约 9 ms CPU (#25)。
- * 这里用原生的 Uint8Array.indexOf 找首字节 (随机数据约 256 字节一个), 再比第二字节, 约 64 KB 才有一个要逐字节比
+ * 在字节里找 needle (分隔线), Boyer-Moore-Horspool: 每次看窗口最后一个字节, 不匹配就按表跳过,
+ * 随机数据平均一次跳过约 needle 长度 (curl / 浏览器 / PicGo 的分隔线 40~54 字节), 12 MiB 约 30 万次循环。
+ * 不用 nodejs_compat 的 Buffer.indexOf (JS polyfill, 新 isolate 首次使用要初始化), 也不逐个首字节候选比较 (#25)
  */
+const shiftCache = new WeakMap<Uint8Array, Int32Array>();
 export function indexOf(hay: Uint8Array, needle: Uint8Array, from = 0): number {
-  const n0 = needle[0], n1 = needle[1], last = hay.length - needle.length;
-  for (let i = hay.indexOf(n0, from); i >= 0 && i <= last; i = hay.indexOf(n0, i + 1)) {
-    if (hay[i + 1] !== n1) continue;
-    let k = 2;
-    while (k < needle.length && hay[i + k] === needle[k]) k++;
-    if (k === needle.length) return i;
+  const m = needle.length;
+  let shift = shiftCache.get(needle);
+  if (!shift) {
+    shift = new Int32Array(256).fill(m);
+    for (let k = 0; k < m - 1; k++) shift[needle[k]] = m - 1 - k;
+    shiftCache.set(needle, shift);
+  }
+  const lastB = needle[m - 1];
+  const end = hay.length - m;
+  for (let i = from; i <= end; i += shift[hay[i + m - 1]]) {
+    if (hay[i + m - 1] !== lastB) continue;
+    let k = m - 2;
+    while (k >= 0 && hay[i + k] === needle[k]) k--;
+    if (k < 0) return i;
   }
   return -1;
 }
