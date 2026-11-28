@@ -363,7 +363,7 @@ export function takeBytes(
 
 // ---------- multipart/form-data, 不用 formData() (#25) ----------
 // formData() 把整个请求体读进内存再解析, CPU 随文件大小线性涨 (实测 4 MiB 132 ms, 12 MiB 139 ms)。
-// 这里: 表单 ≤ MULTIPART_BUFFER_MAX 时一次读进内存 (1 次 JS 迭代), 用原生 Buffer.indexOf 找分隔线, 支持多个文件;
+// 这里: 表单 ≤ MULTIPART_BUFFER_MAX 时一次读进内存 (1 次 JS 迭代), 用 indexOf (下面) 找分隔线, 支持多个文件;
 // 更大的表单按 "只有一个文件且是最后一个字段" 流式处理: 文件长度 = Content-Length - 文件前的字节 - 结尾分隔线,
 // 边传边查文件里有没有分隔线, 传完再核对结尾, 不符合 (后面还有字段或文件) 就不提交, 回 400。
 // curl -F / 浏览器 / PicGo / ShareX 都是这个形状。
@@ -384,12 +384,18 @@ export function multipartBoundary(ct: string): string {
   return b;
 }
 
-function indexOf(hay: Uint8Array, needle: Uint8Array, from = 0): number {
-  const B = (globalThis as { Buffer?: { from(a: ArrayBufferLike, o: number, l: number): Uint8Array & { indexOf(n: Uint8Array, f: number): number } } }).Buffer;
-  if (B) return B.from(hay.buffer, hay.byteOffset, hay.byteLength).indexOf(needle, from);
-  outer: for (let i = hay.indexOf(needle[0], from); i >= 0 && i <= hay.length - needle.length; i = hay.indexOf(needle[0], i + 1)) {
-    for (let k = 1; k < needle.length; k++) if (hay[i + k] !== needle[k]) continue outer;
-    return i;
+/**
+ * 在字节里找 needle (以 "\r\n" 或 "--" 开头的分隔线)。不用 nodejs_compat 的 Buffer.indexOf:
+ * 它是 JS 实现的 polyfill, 新 isolate 里第一次用要先初始化; 换掉它之后 multipart 每请求少了约 9 ms CPU (#25)。
+ * 这里用原生的 Uint8Array.indexOf 找首字节 (随机数据约 256 字节一个), 再比第二字节, 约 64 KB 才有一个要逐字节比
+ */
+export function indexOf(hay: Uint8Array, needle: Uint8Array, from = 0): number {
+  const n0 = needle[0], n1 = needle[1], last = hay.length - needle.length;
+  for (let i = hay.indexOf(n0, from); i >= 0 && i <= last; i = hay.indexOf(n0, i + 1)) {
+    if (hay[i + 1] !== n1) continue;
+    let k = 2;
+    while (k < needle.length && hay[i + k] === needle[k]) k++;
+    if (k === needle.length) return i;
   }
   return -1;
 }

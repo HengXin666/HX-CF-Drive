@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { openJson, sealJson, signLink, verifyLink } from '../src/lib/sign';
 import { splitPath, validName } from '../src/lib/util';
-import { chunkCountOf, expectedChunkSize, MULTIPART_BUFFER_MAX, openMultipart, parseMultipart, takeBytes } from '../src/services/upload';
+import { chunkCountOf, expectedChunkSize, indexOf, MULTIPART_BUFFER_MAX, openMultipart, parseMultipart, takeBytes } from '../src/services/upload';
 import { multipartFrame, sliceStream } from '../src/drivers/tg';
 import { BLOCK, BodyError, ByteReader, pumpBytes } from '../src/lib/bytes';
 import { fitBudget } from '../src/services/serve';
@@ -174,6 +174,12 @@ const bytesStream = (b: Uint8Array, piece = 4096) => {
 };
 
 describe('multipart 不用 formData (#25)', () => {
+  it('indexOf 找字节序列 (首字节命中很多次的情况)', () => {
+    const hay = te.encode('\r\r\n-\r\n--a\r\n--ab\r\n--abc');
+    expect(indexOf(hay, te.encode('\r\n--ab'))).toBe(9);
+    expect(indexOf(hay, te.encode('\r\n--abc'), 12)).toBe(15);
+    expect(indexOf(hay, te.encode('\r\n--abcd'))).toBe(-1);
+  });
   it('小表单: 多个文件, 跳过文本字段, 文件内容里有像分隔线的字节也不误切', () => {
     const body = form('XyZ', [['path', '', '/a'], ['file', 'a.txt', 'hello\r\n--Xy'], ['file', '图.png', new Uint8Array([0, 13, 10, 45, 45])]]);
     const files = parseMultipart(body, 'XyZ');
