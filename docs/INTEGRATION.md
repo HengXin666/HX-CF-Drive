@@ -54,6 +54,8 @@ curl -X POST -H "Authorization: Bearer $ADMIN" -H "Content-Type: application/jso
 | GET | `/f/:id/:name?e=&s=` | 签名直链 (公开) |
 | GET | `/random?dir=&orientation=auto\|landscape\|portrait&type=img\|url` | 随机图 (公开, **默认关闭**): 设了 `RANDOM_DIR` (如 `/random`) 才开放, 只取该目录子树里的图片; `dir` 是其下的子目录。方向按子目录约定: `landscape` / `portrait` (或 `横屏` / `竖屏`), `auto` 按 UA (手机取竖屏), 对应子目录没有图时退回全部。`type=img` 302 到 1 小时有效的直链, `type=url` 返回 `{url, name, orientation}` |
 | GET | `/s/:id?path=子路径` | 分享 (公开); 有密码时用 `X-Share-Password` 头 (也接受 `?p=`, 但会进日志和历史), 连错 10 次锁 15 分钟。浏览器打开 (`Accept: text/html`) 时返回页面 (v0.4): 密码输入, 文件夹列表, 下载按钮; `?download=1` 下载, `?raw=1` 照旧返回 JSON / 文件本身。页面里的密码表单 `POST /s/:id` (表单字段 `p`, `path`), 输对后发一个只对该分享有效 1 天的 HttpOnly Cookie, 之后的链接不带密码 |
+| GET | `/api/v1/admin/export?table=&after=&limit=` | 元数据导出 (admin): 不带 table 返回表名列表; 带 table 返回一页 `{rows, next}` (≤ 2000 行), 下一页带 `after=<next 的 JSON>`。备份含 Bot Token 和令牌哈希 |
+| POST | `/api/v1/admin/import` `{table, rows}` | 元数据导入 (admin): 每批 ≤ 1000 行, 同主键覆盖, 不删其他记录; 后台页面有 "导出 JSON / 从备份导入" 按钮 |
 | * | `/api/v1/admin/*` | 管理: stats, bots, channels, tokens, maintenance |
 
 错误统一返回 `{"error": "..."}`; 服务端内部错误只返回 `{"error":"internal error","requestId":"..."}`。429 和 503 带 `Retry-After` 头, 客户端按它等待后重试。

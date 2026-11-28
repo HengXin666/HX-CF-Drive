@@ -289,6 +289,39 @@ if (sect('random')) {
   }
 }
 
+if (sect('backup')) {
+  const D = `${P}/backup`;
+  const a = await put(D, 'a.txt', 'backup me');
+  const meta = (await j('GET', '/api/v1/admin/export')).body;
+  ok(meta.format === 'hx-cf-drive-backup' && meta.tables.includes('nodes') && meta.tables.includes('blobs'), '导出元信息列出所有表');
+  // 分页: limit=2 翻完 nodes, 行数和 id 唯一
+  let after = null, ids = [], pages = 0;
+  do {
+    const r = await j('GET', `/api/v1/admin/export?table=nodes&limit=500${after ? `&after=${encodeURIComponent(JSON.stringify(after))}` : ''}`, undefined, {}, pages ? undefined : 'admin/export nodes 一页 500');
+    ids.push(...r.body.rows.map((x) => x.id)); after = r.body.next; pages++;
+  } while (after && pages < 1000);
+  ok(ids.includes(a.id) && new Set(ids).size === ids.length, `nodes 按主键游标翻页, 无重复 (${ids.length} 行 / ${pages} 页)`);
+  const bp = await j('GET', '/api/v1/admin/export?table=blob_parts&limit=1');
+  ok(bp.status === 200 && Array.isArray(bp.body.rows), '复合主键表 (blob_parts) 也能翻页');
+  ok((await j('GET', '/api/v1/admin/export?table=sqlite_master')).status === 400, '未知表 400');
+  // 导入: 把 a.txt 的行改名后导回去 (覆盖同 id)
+  // 从刚才翻页的结果里找 a.txt 那一行
+  let row = null;
+  for (let af = null; !row;) {
+    const r = await j('GET', `/api/v1/admin/export?table=nodes${af ? `&after=${encodeURIComponent(JSON.stringify(af))}` : ''}`);
+    row = r.body.rows.find((x) => x.id === a.id);
+    if (!r.body.next) break;
+    af = r.body.next;
+  }
+  const im = await j('POST', '/api/v1/admin/import', { table: 'nodes', rows: [{ ...row, name: 'restored.txt' }] }, {}, 'admin/import 1 行');
+  ok(im.status === 200 && im.body.written === 1, '导入 1 行');
+  ok((await j('GET', `/api/v1/fs/stat?path=${encodeURIComponent(D + '/restored.txt')}`)).status === 200, '导入的行生效 (同 id 覆盖)');
+  ok((await j('POST', '/api/v1/admin/import', { table: 'nodes', rows: [{ name: 'x' }] })).status === 400, '缺主键 400');
+  ok((await j('POST', '/api/v1/admin/import', { table: 'nodes', rows: Array.from({ length: 1001 }, (_, i) => ({ id: 'z' + i })) })).status === 413, '超过 1000 行 413');
+  const t = (await j('POST', '/api/v1/admin/tokens', { name: 'e2e22-bk', scopes: ['read', 'write'] })).body.token;
+  ok((await j('GET', '/api/v1/admin/export?table=nodes', undefined, { Authorization: `Bearer ${t}` })).status === 403, '非 admin 不能导出');
+}
+
 if (sect('fetch')) {
   const D = `${P}/fetch`;
   // 小文件: 远程地址用本服务自己的直链, 不依赖外网

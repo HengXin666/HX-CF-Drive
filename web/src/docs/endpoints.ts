@@ -92,6 +92,8 @@ export const GROUPS: Group[] = [
       { method: 'PATCH', path: '/api/v1/admin/channels/<id>', scope: 'admin', desc: '频道设为只读或恢复', body: '{"status":"readonly"}' },
       { method: 'POST', path: '/api/v1/admin/bots', scope: 'admin', desc: '添加 Bot', body: '{"token":"123456:ABC..."}' },
       { method: 'DELETE', path: '/api/v1/admin/bots/<id>', scope: 'admin', desc: '停用 Bot, ?force=1 彻底删除' },
+      { method: 'GET', path: '/api/v1/admin/export?table=nodes&after=&limit=2000', scope: 'admin', desc: '元数据导出: 不带 table 返回 {format, tables}; 带 table 返回一页, 按主键游标翻页, next 为 null 表示到底。备份含 Bot Token 和令牌哈希', resp: '{"table":"nodes","rows":[...],"next":["<id>"]}' },
+      { method: 'POST', path: '/api/v1/admin/import', scope: 'admin', desc: '元数据导入: 每批 ≤ 1000 行, 同主键覆盖 (INSERT OR REPLACE), 1 次查询', body: '{"table":"nodes","rows":[{...}]}', resp: '{"table":"nodes","written":1000}' },
       { method: 'POST', path: '/api/v1/admin/tokens', scope: 'admin', desc: '签发 API 令牌, 明文只返回一次', body: '{"name":"picgo","scopes":["read","write"],"rootPath":"/picgo","expiresIn":31536000}', resp: '{"token":"hxd_..."}' },
       { method: 'GET', path: '/api/v1/admin/tokens', scope: 'admin', desc: '令牌列表' },
       { method: 'DELETE', path: '/api/v1/admin/tokens/<id>', scope: 'admin', desc: '吊销令牌' },

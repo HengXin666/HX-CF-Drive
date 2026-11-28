@@ -12,6 +12,7 @@ import {
 import { HttpError, newId, now, sha256Hex } from '../lib/util';
 import { runMaintenance } from '../services/maintenance';
 import { checkUrl, fetchMore, fetchStart } from '../services/fetchurl';
+import { EXPORT_PAGE, exportPage, IMPORT_BATCH, importRows, TABLES } from '../services/backup';
 import { cachedStats, invalidateStats, liveUsage, putStats, STAT_KEYS, usageFromCounters } from '../services/stats';
 import { ensureParts, IMMUTABLE, loadBlob, serveNode } from '../services/serve';
 import { commitUpload, foldReceipts, initUpload, openTicket, openTicketBare, putChunk, uploadStream } from '../services/upload';
@@ -720,6 +721,24 @@ api.delete('/admin/tokens/:id', requireScope('admin'), async (c) => {
   ]);
   forgetToken(id);
   return c.json({ ok: true });
+});
+
+/**
+ * 元数据导出 (#22): 按表分页, ?table=nodes&after=<上一页 next 的 JSON>&limit=≤2000。读行 = 返回行数。
+ * 备份含 Bot Token 和令牌哈希, 只给 admin
+ */
+api.get('/admin/export', requireScope('admin'), async (c) => {
+  if (!c.req.query('table')) return c.json({ format: 'hx-cf-drive-backup', version: 1, tables: Object.keys(TABLES), page: EXPORT_PAGE, batch: IMPORT_BATCH });
+  let after: unknown[] | null = null;
+  const a = c.req.query('after');
+  if (a) { try { after = JSON.parse(a); } catch { throw new HttpError(400, 'bad cursor'); } }
+  return c.json(await exportPage(c.env, c.req.query('table')!, after, Number(c.req.query('limit'))));
+});
+
+/** 元数据导入 (#22): { table, rows } 每批 ≤ 1000 行, 同主键覆盖。1 次查询 */
+api.post('/admin/import', requireScope('admin'), async (c) => {
+  const b = await c.req.json<{ table: string; rows: unknown[] }>();
+  return c.json({ table: b.table, written: await importRows(c.env, b.table, b.rows) });
 });
 
 api.post('/admin/maintenance', requireScope('admin'), async (c) => c.json(await runMaintenance(c.env, { sweep: c.req.query('sweep') !== '0' })));

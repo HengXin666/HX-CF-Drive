@@ -1,5 +1,5 @@
 // 后台: 用量统计, Telegram 频道与 Bot, API 令牌, 手动维护
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon, IconButton } from '../components/Icon';
 import { PromptDialog, type PromptRequest } from '../components/PromptDialog';
 import { Meta, Page } from '../components/Shell';
@@ -7,7 +7,7 @@ import { type Column, DataTable } from '../components/Table';
 import { Topology } from '../components/Topology';
 import type { IconName } from '../icons';
 import { admin, fmtSize, fmtTime, type Stats, type TokenRow } from '../lib/api';
-import { Badge, Button, Card, toast } from '../ui';
+import { Badge, Button, Card, confirmDialog, toast } from '../ui';
 
 type Bot = Stats['bots'][number];
 type Channel = Stats['channels'][number];
@@ -30,6 +30,40 @@ function Stat({ icon, label, value, hint }: { icon: IconName; label: string; val
 
 /** onStats: 把这里拉到的用量交给侧栏, 不再让侧栏另发一次 /admin/stats */
 export function Admin({ onStats }: { onStats: (s: Stats) => void }) {
+  // 元数据导出 / 导入 (#22)
+  const [backupBusy, setBackupBusy] = useState(false);
+  const importPicker = useRef<HTMLInputElement>(null);
+  const doExport = async () => {
+    setBackupBusy(true);
+    const id = toast.loading('正在导出…');
+    try {
+      const b = await admin.exportAll((m) => toast.loading(`正在导出… ${m}`, { id }));
+      const url = URL.createObjectURL(new Blob([JSON.stringify(b)], { type: 'application/json' }));
+      const a = Object.assign(document.createElement('a'), { href: url, download: `hx-cf-drive-backup-${new Date().toISOString().slice(0, 10)}.json` });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      const n = Object.values(b.tables).reduce((s, r) => s + r.length, 0);
+      toast.success(`已导出 ${n} 行`, { id });
+    } catch (e) {
+      toast.error((e as Error).message, { id });
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+  const doImport = async (f: File) => {
+    if (!(await confirmDialog({ title: `从 ${f.name} 导入?`, message: '同 id 的记录会被备份里的覆盖, 不会删除现有的其他记录。', confirmLabel: '导入', danger: true }))) return;
+    setBackupBusy(true);
+    const id = toast.loading('正在导入…');
+    try {
+      const n = await admin.importAll(JSON.parse(await f.text()), (m) => toast.loading(`正在导入… ${m}`, { id }));
+      toast.success(`已导入 ${n} 行; 各节点缓存最多 60 秒后刷新`, { id });
+      await load(true);
+    } catch (e) {
+      toast.error((e as Error).message, { id });
+    } finally {
+      setBackupBusy(false);
+    }
+  };
   const [stats, setStats] = useState<Stats | null>(null);
   const [tokens, setTokens] = useState<TokenRow[]>([]);
   const [prompt, setPrompt] = useState<PromptRequest | null>(null);
@@ -161,6 +195,19 @@ export function Admin({ onStats }: { onStats: (s: Stats) => void }) {
           })}><Icon name="add" /><span className="hidden sm:inline">新建</span></Button>
         }
       />
+      <Card className="gap-3 p-4">
+        <div className="grid gap-1">
+          <span className="text-sm font-semibold">元数据备份</span>
+          <span className="text-xs text-muted-foreground">
+            D1 里的目录树、分片清单、分享、令牌和 Bot 是唯一不可再生的数据 (Telegram 里只有分片)。导出为 JSON 存好; 导入会覆盖同 id 的记录, 适合恢复到新部署。备份含 Bot Token, 请妥善保管。
+          </span>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" loading={backupBusy} onClick={() => void doExport()}><Icon name="download" />导出 JSON</Button>
+          <Button size="sm" variant="outline" disabled={backupBusy} onClick={() => importPicker.current?.click()}><Icon name="upload" />从备份导入…</Button>
+          <input ref={importPicker} type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void doImport(f); }} />
+        </div>
+      </Card>
       <PromptDialog req={prompt} onClose={() => setPrompt(null)} />
     </Page>
   );

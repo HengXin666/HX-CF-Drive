@@ -169,6 +169,35 @@ export const admin = {
   addToken: (name: string, scopes: string[], rootPath: string) => api<{ token: string }>('POST', '/admin/tokens', { name, scopes, rootPath }).finally(() => { tokensReq = null; }),
   removeToken: (id: string) => api('DELETE', `/admin/tokens/${id}`).finally(() => { tokensReq = null; }),
   maintenance: () => api<Record<string, number>>('POST', '/admin/maintenance'),
+  /** 元数据导出 (#22): 逐表逐页拉完, 拼成一个备份对象 */
+  exportAll: async (onProgress?: (msg: string) => void) => {
+    const meta = await api<{ format: string; version: number; tables: string[] }>('GET', '/admin/export');
+    const tables: Record<string, unknown[]> = {};
+    for (const t of meta.tables) {
+      const rows: unknown[] = [];
+      let after: unknown[] | null = null;
+      do {
+        const r: { rows: unknown[]; next: unknown[] | null } = await api('GET', `/admin/export?table=${t}${after ? `&after=${encodeURIComponent(JSON.stringify(after))}` : ''}`);
+        rows.push(...r.rows);
+        after = r.next;
+        onProgress?.(`${t}: ${rows.length} 行`);
+      } while (after);
+      tables[t] = rows;
+    }
+    return { format: meta.format, version: meta.version, exportedAt: Date.now(), tables };
+  },
+  /** 元数据导入 (#22): 每批 1000 行 */
+  importAll: async (backup: { format?: string; tables?: Record<string, unknown[]> }, onProgress?: (msg: string) => void) => {
+    if (backup.format !== 'hx-cf-drive-backup' || !backup.tables) throw new Error('不是 HX-CF-Drive 的备份文件');
+    let total = 0;
+    for (const [t, rows] of Object.entries(backup.tables)) {
+      for (let i = 0; i < rows.length; i += 1000) {
+        total += (await api<{ written: number }>('POST', '/admin/import', { table: t, rows: rows.slice(i, i + 1000) })).written;
+        onProgress?.(`${t}: ${Math.min(i + 1000, rows.length)} / ${rows.length}`);
+      }
+    }
+    return total;
+  },
   /** check=true 时逐对检查 Bot 在频道里的管理员权限 (花 TG 子请求); usage=true 时统计分片 (10 分钟缓存), fresh=true 时重新统计 */
   topology: (check = false, fresh = false, usage = false) => api<Topology>('GET', `/admin/topology?check=${check ? 1 : 0}&fresh=${fresh ? 1 : 0}${usage ? '&usage=1' : ''}`),
 };
