@@ -9,7 +9,7 @@
 
 - 每轮约 150 次计量请求, 上传约 90 MB 到 Telegram, 不到 Free 日额度的 1%; 结束时测试目录彻底删除 (`purge` 后 `leftNodes: 0`)。
 - Worker CPU, 子请求, D1 行读写: 每类操作独占一个整分钟, 由 `scripts/cfstats.mjs` 从 Cloudflare GraphQL 按分钟取出, 与 CF 后台口径一致, 和客户端网络无关。
-- 原始数据: [docs/bench/2026-11-29.json](bench/2026-11-29.json) (Actions), [docs/bench/2026-11-29-local.json](bench/2026-11-29-local.json) (本机)。
+- 原始数据: [docs/bench/2026-11-29.json](bench/2026-11-29.json) (Actions, #25 之后重跑的 run 46187982155), [docs/bench/2026-11-29-local.json](bench/2026-11-29-local.json) (本机, #25 之前)。
 - 上一轮 (2026-11-25, 经代理) 已归档到 [docs/history/benchmark-2026-11-25.md](history/benchmark-2026-11-25.md)。
 
 ## 代理与基线
@@ -26,10 +26,10 @@
 
 | | Actions 本服务 | Actions 基线 | 本机 本服务 | 本机 基线 |
 | --- | --- | --- | --- | --- |
-| 上传 (分片 40 MB, 含 init / commit) | **8.12 MB/s** | CF 48.72 MB/s | **0.74 MB/s** | CF 5.77 MB/s |
-| 下载 (完整 40 MB, 4 次平均) | **21.08 MB/s** | CF 68.25, TG 7.71 MB/s | **4.90 MB/s** | CF 3.37, TG 1.86 MB/s |
-| 下载 单次 p50 (热) | 888 ms, 约 45 MB/s | | 7.9 s, 约 5 MB/s | |
-| 接口往返 (stat / Range p50) | 59 / 65 ms | | 669 / 613 ms | |
+| 上传 (分片 40 MB, 含 init / commit) | **7.40 MB/s** | CF 101.91 MB/s | **0.74 MB/s** | CF 5.77 MB/s |
+| 下载 (完整 40 MB, 4 次平均) | **22.00 MB/s** | CF 181.43, TG 2.31 MB/s | **4.90 MB/s** | CF 3.37, TG 1.86 MB/s |
+| 下载 单次 p50 (热) | 810 ms, 约 49 MB/s | | 7.9 s, 约 5 MB/s | |
+| 接口往返 (stat / Range p50) | 63 / 55 ms | | 669 / 613 ms | |
 
 页面加载 (本机直连, Playwright, 5 轮中位数; 首次 = 全新浏览器上下文, 重复 = 同一上下文刷新):
 
@@ -40,8 +40,8 @@
 
 读数说明:
 
-- **下载** 在 Actions 上单次热请求约 45 MB/s, 是 CF 基线的 66%; 4 次平均 21 MB/s 被第一次冷请求 (要先 getFile 再从 TG 拉, p90 5.6 s) 拉低。比同机直连 telegram.org 还快 (推测是 Worker 到 TG 的链路比机房到 telegram.org 好)。本机下载 4.9 MB/s 高于同机 CF 基线 (3.37), 说明本机瓶颈在本地出口而不在服务。
-- **上传** 是串行的两段: 客户端 → Worker, Worker → Telegram Bot API, 片收完 TG 回执后才返回。Actions 上 8.12 MB/s, 为基线的 17%; 本机 0.74 MB/s, 为基线的 13%。
+- **下载** 在 Actions 上单次热请求约 49 MB/s, 只到这轮 CF 基线 (181 MB/s) 的 27%; 上一轮基线 68 MB/s 时热请求约 45 MB/s, 为基线的 66%, 推测服务侧单连接上限在 50 MB/s 左右。4 次平均 22 MB/s 被第一次冷请求 (要先 getFile 再从 TG 拉, p90 5.3 s) 拉低。比同机直连 telegram.org 还快 (推测是 Worker 到 TG 的链路比机房到 telegram.org 好)。本机下载 4.9 MB/s 高于同机 CF 基线 (3.37), 说明本机瓶颈在本地出口而不在服务。
+- **上传** 是串行的两段: 客户端 → Worker, Worker → Telegram Bot API, 片收完 TG 回执后才返回。Actions 上 7.4 MB/s, 只有基线的 7% (上一轮基线 48.7 MB/s 时 8.12 MB/s), 瓶颈在 Worker → TG; 本机 0.74 MB/s, 为基线的 13%。
 - **页面**: 首次约 330 KB (JS + CSS + 字体), LCP 1.6 到 2 s, 其中 TTFB 约 0.45 s。重复打开 `/assets/*` 全部走浏览器缓存, 只传 3 到 6 KB; 文件页重复 LCP 近 1 s, 是等目录接口返回 (本机到 CF 一次往返约 0.6 s)。
 - **Actions 上的页面加载没有数据**: CF 对机房 IP 上的无头 Chrome 弹出人机质询 (Just a moment), `scripts/bench-page.mjs` 会识别并报错, 该步骤 `continue-on-error`, 不影响接口数据。要在 Actions 上测页面, 需要在 CF WAF 里对该 UA 跳过质询。
 
@@ -51,22 +51,23 @@
 
 | 接口 | Actions p50 | Actions p90 | 本机 p50 | CPU p50 | CPU p99 | D1 行读 / 次 | D1 行写 / 次 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 按路径 stat | 59 ms | 102 ms | 669 ms | 1.4 ms | 19.4 ms | 12 | 0 |
-| 列目录 (50 项) | 70 ms | 92 ms | 817 ms | 2.3 ms | 5.1 ms | 60 | 0 |
-| 模糊搜索 | 81 ms | 232 ms | 604 ms | 3.1 ms | 10.1 ms | 约节点总数 | 0 |
-| Range 读 1 KB | 65 ms | 118 ms | 613 ms | 2.2 ms | 14.4 ms | 约 6 | 0 |
-| 签名直链 /f 300 KB | 65 ms | 134 ms | 1251 ms | 3.1 ms | 7.4 ms | 约 5 | 0 |
-| 一次性上传 300 KB | 885 ms | 1059 ms | 3016 ms | 14.7 ms | 25.2 ms | 23 | 5.3 |
-| 分片上传 (每请求, 19 MiB 片) | 875 ms | 2073 ms | 4602 ms | 3.0 ms | 6.6 ms | 3.3 | 1.5 |
-| 完整下载 40 MB (3 片) | 888 ms | 5559 ms | 7893 ms | 11.3 ms | 12.3 ms | 14 | 0 |
+| 按路径 stat | 63 ms | 72 ms | 669 ms | 1.8 ms | 6.5 ms | 12 | 0 |
+| 列目录 (50 项) | 71 ms | 91 ms | 817 ms | 2.2 ms | 9.4 ms | 60 | 0 |
+| 模糊搜索 | 78 ms | 94 ms | 604 ms | 2.4 ms | 14.8 ms | 约节点总数 | 0 |
+| Range 读 1 KB | 55 ms | 129 ms | 613 ms | 2.2 ms | 12.7 ms | 约 5 | 0.2 |
+| 签名直链 /f 300 KB | 65 ms | 106 ms | 1251 ms | 2.4 ms | 5.6 ms | 约 5 | 0 |
+| 一次性上传 300 KB | 971 ms | 2155 ms | 3016 ms | 9.4 ms | 21.8 ms | 20 | 5.3 |
+| 分片上传 (每请求, 19 MiB 片) | 1284 ms | 2984 ms | 4602 ms | 2.9 ms | 5.8 ms | 2.5 | 1.5 |
+| 完整下载 40 MB (3 片) | 810 ms | 5333 ms | 7893 ms | 8.5 ms | 16.9 ms | 16 | 0.8 |
 
+- Actions 列和 CPU / D1 列是 #25 之后的一轮 (run 46187982155); 本机 p50 列是 #25 之前同日那轮, 只看网络往返。
 - 本轮 0 错误, 0 次 429 重试。
-- 一次性上传的 CPU 中位数 14.7 ms, 超过 Free 的 10 ms 名义上限 (上一轮 6.3 ms); CF 对单次超限有宽限, 本轮没有报错。#25 之后见下一节。
-- 搜索阶段和收尾清理落在同一分钟, CF 计数混入了删除请求, 行数按上一轮 (约等于节点总数) 计。Range 的少量写入同理来自同分钟的后台请求。
+- 一次性上传的 CPU 中位数 9.4 ms (#25 之前 14.7 ms), p99 21.8 ms 仍超过 Free 的 10 ms 名义上限; CF 对单次超限有宽限, 本轮没有报错。
+- 搜索阶段和收尾清理落在同一分钟, CF 计数混入了删除请求, 行数按上一轮 (约等于节点总数) 计。Range 和完整下载的少量写入同理来自同分钟的后台请求。
 
-### #25 之后 (同日第二轮)
+### #25 前后对比
 
-#25 把一次性上传改成按 1 MiB 块读流 / 单片原生直通、multipart 不再 `formData()` 且限 1 MiB、URL 远程上传同样按块读、主 app 换 PatternRouter, web 客户端小文件也改走分片。之后在 Actions 上重跑 (run 46187982155, 原始数据 [docs/bench/2026-11-29-r2.json](bench/2026-11-29-r2.json)), CPU (p50 / p90 / p99, ms):
+#25 把一次性上传改成按 1 MiB 块读流 / 单片原生直通、multipart 不再 `formData()` 且限 1 MiB、URL 远程上传同样按块读、主 app 换 PatternRouter, web 客户端小文件也改走分片。之后在 Actions 上重跑 (run 46187982155, 即上面两节的数据; #25 之前同日那轮的原始数据见提交 682e0e6 里的 `docs/bench/2026-11-29.json`), CPU (p50 / p90 / p99, ms):
 
 | 接口 | #25 之前 | #25 之后 |
 | --- | --- | --- |
@@ -103,8 +104,8 @@
 
 **时间** (单连接, 客户端带宽 v_c, 即上面的基线):
 
-- 下载 S MB: `T ≈ t_冷 + S / v`, 冷启动 t_冷 约 5 s (只有第一次, 之后命中 isolate 内存里的分片清单缓存), v 取 v_c 的约 66% (Actions 实测)。本机 v_c 只有约 3 到 5 MB/s, 所以 1 GB 约 3.5 分钟; Actions 上 1 GB 约 25 到 50 s。
-- 上传 S MB (n = ⌈S / 19 MiB⌉ 片): `T ≈ (n + 2) · RTT + S · (1 / v_c + 1 / v_tg)`。由 Actions 数据反推 Worker → TG 约 10 MB/s, 所以客户端带宽再高, 单连接上传也在 8 到 10 MB/s 封顶 (1 GB 约 2 分钟); 本机 0.74 MB/s 时 1 GB 约 23 分钟。
+- 下载 S MB: `T ≈ t_冷 + S / v`, 冷启动 t_冷 约 5 s (只有第一次, 之后命中 isolate 内存里的分片清单缓存), v 取 v_c 的约 66% 且不超过约 50 MB/s (Actions 实测: 基线 68 MB/s 时热请求 45 MB/s, 基线 181 MB/s 时 49 MB/s)。本机 v_c 只有约 3 到 5 MB/s, 所以 1 GB 约 3.5 分钟; Actions 上 1 GB 约 25 到 50 s。
+- 上传 S MB (n = ⌈S / 19 MiB⌉ 片): `T ≈ (n + 2) · RTT + S · (1 / v_c + 1 / v_tg)`。由 Actions 数据反推 Worker → TG 约 10 MB/s, 所以客户端带宽再高, 单连接上传也在 7 到 10 MB/s 封顶 (基线 102 MB/s 时实测 7.4 MB/s) (1 GB 约 2 分钟); 本机 0.74 MB/s 时 1 GB 约 23 分钟。
 
 **额度** (Free: Workers 10 万请求/天, D1 500 万行读/天, 10 万行写/天, 每请求 CPU 10 ms), 按上表单价线性外推:
 
@@ -130,7 +131,7 @@
 
 <p align="center"><img src="assets/bench-budget.svg" width="100%" alt="日常场景的日用量"></p>
 
-每天下载 100 GB, 上传 10 GB, 平均文件 20 MB, 再打开 500 次目录: Workers 请求约 8.2 k (8.2%), D1 行读约 6.8 万 (1.4%), D1 行写约 3.1 k (3.1%), R2 为 0。按 Actions 实测吞吐, 单连接传完约需下载 1.3 小时, 上传 0.4 小时。
+每天下载 100 GB, 上传 10 GB, 平均文件 20 MB, 再打开 500 次目录: Workers 请求约 8.2 k (8.2%), D1 行读约 6.4 万 (1.3%), D1 行写约 3.1 k (3.1%), R2 为 0。按 Actions 实测吞吐, 单连接传完约需下载 1.3 小时, 上传 0.4 小时。
 
 ## 复现
 

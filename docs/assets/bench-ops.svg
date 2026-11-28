@@ -14,70 +14,70 @@
 <text x="800" y="116" font-size="13" fill="#768390" text-anchor="start" font-weight="600">D1 行 读 / 写</text>
 <rect x="28" y="130" width="904" height="38" rx="8" fill="#2d333b"/>
 <text x="40" y="154.0" font-size="14" fill="#e6edf3" text-anchor="start">按路径 stat</text>
-<rect x="230" y="143.0" width="3.54" height="14" rx="4" fill="url(#gBl)"/>
-<text x="241.54" y="154.0" font-size="12.5" fill="#adbac7" text-anchor="start">59 ms</text>
-<rect x="470" y="143.0" width="193.55" height="14" rx="4" fill="#6b4629"/>
-<rect x="470" y="143.0" width="14.350000000000001" height="14" rx="4" fill="url(#gOr)"/>
-<text x="682" y="154.0" font-size="12.5" fill="#adbac7" text-anchor="start">1.4 / 19.4 ms</text>
+<rect x="230" y="143.0" width="3.7800000000000002" height="14" rx="4" fill="url(#gBl)"/>
+<text x="241.78" y="154.0" font-size="12.5" fill="#adbac7" text-anchor="start">63 ms</text>
+<rect x="470" y="143.0" width="65.44" height="14" rx="4" fill="#6b4629"/>
+<rect x="470" y="143.0" width="17.68" height="14" rx="4" fill="url(#gOr)"/>
+<text x="682" y="154.0" font-size="12.5" fill="#adbac7" text-anchor="start">1.8 / 6.5 ms</text>
 <text x="800" y="154.0" font-size="13" fill="#e6edf3" text-anchor="start" class="m">12 / 0</text>
 <rect x="28" y="176" width="904" height="38" rx="8" fill="#22272e"/>
 <text x="40" y="200.0" font-size="14" fill="#e6edf3" text-anchor="start">列目录 50 项</text>
-<rect x="230" y="189.0" width="4.2" height="14" rx="4" fill="url(#gBl)"/>
-<text x="242.2" y="200.0" font-size="12.5" fill="#adbac7" text-anchor="start">70 ms</text>
-<rect x="470" y="189.0" width="50.56" height="14" rx="4" fill="#6b4629"/>
-<rect x="470" y="189.0" width="22.68" height="14" rx="4" fill="url(#gOr)"/>
-<text x="682" y="200.0" font-size="12.5" fill="#adbac7" text-anchor="start">2.3 / 5.1 ms</text>
+<rect x="230" y="189.0" width="4.260000000000001" height="14" rx="4" fill="url(#gBl)"/>
+<text x="242.26" y="200.0" font-size="12.5" fill="#adbac7" text-anchor="start">71 ms</text>
+<rect x="470" y="189.0" width="94.38000000000001" height="14" rx="4" fill="#6b4629"/>
+<rect x="470" y="189.0" width="22.38" height="14" rx="4" fill="url(#gOr)"/>
+<text x="682" y="200.0" font-size="12.5" fill="#adbac7" text-anchor="start">2.2 / 9.4 ms</text>
 <text x="800" y="200.0" font-size="13" fill="#e6edf3" text-anchor="start" class="m">60 / 0</text>
 <rect x="28" y="222" width="904" height="38" rx="8" fill="#2d333b"/>
 <text x="40" y="246.0" font-size="14" fill="#e6edf3" text-anchor="start">模糊搜索</text>
-<rect x="230" y="235.0" width="4.859999999999999" height="14" rx="4" fill="url(#gBl)"/>
-<text x="242.86" y="246.0" font-size="12.5" fill="#adbac7" text-anchor="start">81 ms</text>
-<rect x="470" y="235.0" width="100.67999999999999" height="14" rx="4" fill="#6b4629"/>
-<rect x="470" y="235.0" width="30.89" height="14" rx="4" fill="url(#gOr)"/>
-<text x="682" y="246.0" font-size="12.5" fill="#adbac7" text-anchor="start">3.1 / 10.1 ms</text>
+<rect x="230" y="235.0" width="4.68" height="14" rx="4" fill="url(#gBl)"/>
+<text x="242.68" y="246.0" font-size="12.5" fill="#adbac7" text-anchor="start">78 ms</text>
+<rect x="470" y="235.0" width="148.1" height="14" rx="4" fill="#6b4629"/>
+<rect x="470" y="235.0" width="24.39" height="14" rx="4" fill="url(#gOr)"/>
+<text x="682" y="246.0" font-size="12.5" fill="#adbac7" text-anchor="start">2.4 / 14.8 ms</text>
 <text x="800" y="246.0" font-size="13" fill="#e6edf3" text-anchor="start" class="m">94 / 0.3</text>
 <rect x="28" y="268" width="904" height="38" rx="8" fill="#22272e"/>
 <text x="40" y="292.0" font-size="14" fill="#e6edf3" text-anchor="start">Range 读 1KB</text>
-<rect x="230" y="281.0" width="3.9" height="14" rx="4" fill="url(#gBl)"/>
-<text x="241.9" y="292.0" font-size="12.5" fill="#adbac7" text-anchor="start">65 ms</text>
-<rect x="470" y="281.0" width="143.58" height="14" rx="4" fill="#6b4629"/>
-<rect x="470" y="281.0" width="21.83" height="14" rx="4" fill="url(#gOr)"/>
-<text x="682" y="292.0" font-size="12.5" fill="#adbac7" text-anchor="start">2.2 / 14.4 ms</text>
-<text x="800" y="292.0" font-size="13" fill="#e6edf3" text-anchor="start" class="m">6.2 / 0.5</text>
+<rect x="230" y="281.0" width="3.3" height="14" rx="4" fill="url(#gBl)"/>
+<text x="241.3" y="292.0" font-size="12.5" fill="#adbac7" text-anchor="start">55 ms</text>
+<rect x="470" y="281.0" width="126.95" height="14" rx="4" fill="#6b4629"/>
+<rect x="470" y="281.0" width="22.400000000000002" height="14" rx="4" fill="url(#gOr)"/>
+<text x="682" y="292.0" font-size="12.5" fill="#adbac7" text-anchor="start">2.2 / 12.7 ms</text>
+<text x="800" y="292.0" font-size="13" fill="#e6edf3" text-anchor="start" class="m">4.8 / 0.2</text>
 <rect x="28" y="314" width="904" height="38" rx="8" fill="#2d333b"/>
 <text x="40" y="338.0" font-size="14" fill="#e6edf3" text-anchor="start">直链 /f 300KB</text>
 <rect x="230" y="327.0" width="3.9" height="14" rx="4" fill="url(#gBl)"/>
 <text x="241.9" y="338.0" font-size="12.5" fill="#adbac7" text-anchor="start">65 ms</text>
-<rect x="470" y="327.0" width="73.81" height="14" rx="4" fill="#6b4629"/>
-<rect x="470" y="327.0" width="30.950000000000003" height="14" rx="4" fill="url(#gOr)"/>
-<text x="682" y="338.0" font-size="12.5" fill="#adbac7" text-anchor="start">3.1 / 7.4 ms</text>
-<text x="800" y="338.0" font-size="13" fill="#e6edf3" text-anchor="start" class="m">5.1 / 0</text>
+<rect x="470" y="327.0" width="55.57000000000001" height="14" rx="4" fill="#6b4629"/>
+<rect x="470" y="327.0" width="23.599999999999998" height="14" rx="4" fill="url(#gOr)"/>
+<text x="682" y="338.0" font-size="12.5" fill="#adbac7" text-anchor="start">2.4 / 5.6 ms</text>
+<text x="800" y="338.0" font-size="13" fill="#e6edf3" text-anchor="start" class="m">4.6 / 0</text>
 <rect x="28" y="360" width="904" height="38" rx="8" fill="#22272e"/>
 <text x="40" y="384.0" font-size="14" fill="#e6edf3" text-anchor="start">上传 300KB</text>
-<rect x="230" y="373.0" width="53.099999999999994" height="14" rx="4" fill="url(#gBl)"/>
-<text x="291.1" y="384.0" font-size="12.5" fill="#adbac7" text-anchor="start">885 ms</text>
+<rect x="230" y="373.0" width="58.260000000000005" height="14" rx="4" fill="url(#gBl)"/>
+<text x="296.26" y="384.0" font-size="12.5" fill="#adbac7" text-anchor="start">971 ms</text>
 <rect x="470" y="373.0" width="200.0" height="14" rx="4" fill="#6b4629"/>
-<rect x="470" y="373.0" width="147.24" height="14" rx="4" fill="url(#gOr)"/>
-<text x="682" y="384.0" font-size="12.5" fill="#adbac7" text-anchor="start">14.7 / 25.2 ms</text>
-<text x="800" y="384.0" font-size="13" fill="#e6edf3" text-anchor="start" class="m">23 / 5.3</text>
+<rect x="470" y="373.0" width="94.45" height="14" rx="4" fill="url(#gOr)"/>
+<text x="682" y="384.0" font-size="12.5" fill="#adbac7" text-anchor="start">9.4 / 21.8 ms</text>
+<text x="800" y="384.0" font-size="13" fill="#e6edf3" text-anchor="start" class="m">20 / 5.3</text>
 <rect x="28" y="406" width="904" height="38" rx="8" fill="#2d333b"/>
 <text x="40" y="430.0" font-size="14" fill="#e6edf3" text-anchor="start">分片上传 (每请求)</text>
-<rect x="230" y="419.0" width="52.5" height="14" rx="4" fill="url(#gBl)"/>
-<text x="290.5" y="430.0" font-size="12.5" fill="#adbac7" text-anchor="start">875 ms</text>
-<rect x="470" y="419.0" width="66.32" height="14" rx="4" fill="#6b4629"/>
-<rect x="470" y="419.0" width="29.849999999999998" height="14" rx="4" fill="url(#gOr)"/>
-<text x="682" y="430.0" font-size="12.5" fill="#adbac7" text-anchor="start">3.0 / 6.6 ms</text>
-<text x="800" y="430.0" font-size="13" fill="#e6edf3" text-anchor="start" class="m">3.3 / 1.5</text>
+<rect x="230" y="419.0" width="77.03999999999999" height="14" rx="4" fill="url(#gBl)"/>
+<text x="315.03999999999996" y="430.0" font-size="12.5" fill="#adbac7" text-anchor="start">1284 ms</text>
+<rect x="470" y="419.0" width="57.79" height="14" rx="4" fill="#6b4629"/>
+<rect x="470" y="419.0" width="29.48" height="14" rx="4" fill="url(#gOr)"/>
+<text x="682" y="430.0" font-size="12.5" fill="#adbac7" text-anchor="start">2.9 / 5.8 ms</text>
+<text x="800" y="430.0" font-size="13" fill="#e6edf3" text-anchor="start" class="m">2.5 / 1.5</text>
 <rect x="28" y="452" width="904" height="38" rx="8" fill="#22272e"/>
 <text x="40" y="476.0" font-size="14" fill="#e6edf3" text-anchor="start">完整下载 40MB</text>
-<rect x="230" y="465.0" width="53.28" height="14" rx="4" fill="url(#gBl)"/>
-<text x="291.28" y="476.0" font-size="12.5" fill="#adbac7" text-anchor="start">888 ms</text>
-<rect x="470" y="465.0" width="122.72" height="14" rx="4" fill="#6b4629"/>
-<rect x="470" y="465.0" width="112.89" height="14" rx="4" fill="url(#gOr)"/>
-<text x="682" y="476.0" font-size="12.5" fill="#adbac7" text-anchor="start">11.3 / 12.3 ms</text>
-<text x="800" y="476.0" font-size="13" fill="#e6edf3" text-anchor="start" class="m">14 / 0</text>
+<rect x="230" y="465.0" width="48.6" height="14" rx="4" fill="url(#gBl)"/>
+<text x="286.6" y="476.0" font-size="12.5" fill="#adbac7" text-anchor="start">810 ms</text>
+<rect x="470" y="465.0" width="168.64000000000001" height="14" rx="4" fill="#6b4629"/>
+<rect x="470" y="465.0" width="84.88" height="14" rx="4" fill="url(#gOr)"/>
+<text x="682" y="476.0" font-size="12.5" fill="#adbac7" text-anchor="start">8.5 / 16.9 ms</text>
+<text x="800" y="476.0" font-size="13" fill="#e6edf3" text-anchor="start" class="m">16 / 0.8</text>
 <line x1="570" y1="124" x2="570" y2="490" stroke="#f38020" stroke-dasharray="4 4" stroke-width="1.2"/>
 <text x="570" y="508" font-size="11.5" fill="#f38020" text-anchor="middle">Free 10ms</text>
-<text x="40" y="538" font-size="12.5" fill="#adbac7" text-anchor="start">CPU 中位数在 1.4 到 14.7 ms, p99 超过 10 ms 的: 按路径 stat、模糊搜索、Range 读 1KB、上传 300KB、完整下载 40MB; 本轮 0 错误。</text>
-<text x="40" y="560" font-size="12.5" fill="#adbac7" text-anchor="start">完整下载 40MB 端到端 21.08 MB/s, Worker 只用 11.3 ms CPU; 吞吐与基线的对比见 bench-speed。</text>
+<text x="40" y="538" font-size="12.5" fill="#adbac7" text-anchor="start">CPU 中位数在 1.8 到 9.4 ms, p99 超过 10 ms 的: 模糊搜索、Range 读 1KB、上传 300KB、完整下载 40MB; 本轮 0 错误。</text>
+<text x="40" y="560" font-size="12.5" fill="#adbac7" text-anchor="start">完整下载 40MB 端到端 22 MB/s, Worker 只用 8.5 ms CPU; 吞吐与基线的对比见 bench-speed。</text>
 </svg>

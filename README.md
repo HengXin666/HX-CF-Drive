@@ -190,15 +190,15 @@ node scripts/e2e.mjs             # 端到端冒烟
 <p align="center"><img src="docs/assets/bench-ops.svg" width="100%" alt="每个接口的开销"></p>
 <p align="center"><img src="docs/assets/bench-scale.svg" width="100%" alt="读写量与额度"></p>
 
-| | Actions (基线 CF ↑48.7 / ↓68.3 MB/s) | 本机直连 (基线 CF ↑5.8 / ↓3.4 MB/s) |
+| | Actions (基线 CF ↑101.9 / ↓181.4 MB/s) | 本机直连 (基线 CF ↑5.8 / ↓3.4 MB/s) |
 | --- | --- | --- |
-| 上传 40 MB (分片) | 8.12 MB/s | 0.74 MB/s |
-| 下载 40 MB | 21.1 MB/s 平均, 热请求约 45 MB/s | 4.9 MB/s |
-| 元数据接口 p50 | 59 到 81 ms | 600 到 820 ms |
+| 上传 40 MB (分片) | 7.4 MB/s | 0.74 MB/s |
+| 下载 40 MB | 22 MB/s 平均, 热请求约 49 MB/s | 4.9 MB/s |
+| 元数据接口 p50 | 55 到 78 ms | 600 到 820 ms |
 | 页面首次 / 重复 LCP | CF 对机房无头浏览器质询, 未测得 | 首页 1.6 s / 0.29 s, 文件页 2.0 s / 0.96 s |
 
-- 下载单次热请求可达 CF 基线的约 2/3, 第一次冷请求约 5 s (getFile + 从 TG 拉片)。上传是客户端 → Worker → TG 串行, Worker 到 TG 约 10 MB/s, 单连接上传在 8 到 10 MB/s 封顶。
-- 每个请求 CPU 中位数 1.4 到 3 ms; #25 之后一次性上传 14.7 → 9.4 ms、完整下载 11.3 → 8.5 ms, 和文件大小、链路快慢无关了 (web 客户端全部走分片, 每请求 1~5 ms); D1 只在元数据操作时读写, R2 为 0。
+- 下载单次热请求约 49 MB/s (这轮 CF 基线 181 MB/s, 只到约 1/4; 上一轮基线 68 MB/s 时约 2/3, 推测服务侧单连接上限在 50 MB/s 左右), 第一次冷请求约 5 s (getFile + 从 TG 拉片)。上传是客户端 → Worker → TG 串行, Worker 到 TG 约 10 MB/s, 单连接上传在 7 到 10 MB/s 封顶 (基线 102 MB/s 时也只有 7.4)。
+- 每个请求 CPU 中位数 1.8 到 3 ms; #25 之后一次性上传 14.7 → 9.4 ms、完整下载 11.3 → 8.5 ms, 和文件大小、链路快慢无关了 (web 客户端全部走分片, 每请求 1~5 ms); D1 只在元数据操作时读写, R2 为 0。
 - 额度: 下载先见底的是 Workers 请求数 (平均 20 MB 文件约 1.9 TB/天), 大量小文件上传先见底的是 D1 写入 (约 1.6 万个/天)。单 Bot 单频道约 20 条/分会被 TG 限流, 量大请加 Bot 和频道。
 
 完整报告, 代理处理方式和外推模型见 [docs/BENCHMARK.md](docs/BENCHMARK.md)。
