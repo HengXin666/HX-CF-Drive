@@ -290,7 +290,13 @@ on('POST', '/upload', 'write', async ({ req, url }) => {
     ? `${new Date().toISOString().slice(0, 10)}-${newId(8)}${n.lastIndexOf('.') > 0 ? n.slice(n.lastIndexOf('.')) : ''}` : n);
   const files: { name: string; data: Blob; mime: string | null }[] = [];
   if ((req.headers.get('Content-Type') ?? '').startsWith('multipart/form-data')) {
-    for (const [, v] of (await req.formData()).entries()) if (typeof v !== 'string') files.push({ name: rename(v.name), data: v, mime: v.type || null });
+    const entries = [...(await req.formData()).entries()];
+    for (const [, v] of entries) if (typeof v !== 'string') files.push({ name: rename(v.name), data: v, mime: v.type || null });
+    // 和服务端一致 (#25): 超过 4 MiB 的表单只能有一个文件, 且是最后一个字段
+    const total = Number(req.headers.get('Content-Length')) || files.reduce((n, f) => n + f.data.size, 0);
+    if (total > 4 * 1024 * 1024 && (files.length !== 1 || typeof entries[entries.length - 1][1] === 'string')) {
+      throw new HttpError(400, 'multipart over 4194304 bytes must contain exactly one file as the last field; use a raw body (?name=) or /uploads for more');
+    }
   } else {
     const name = url.searchParams.get('name');
     if (!name) throw new HttpError(400, 'raw upload needs ?name= and Content-Length');

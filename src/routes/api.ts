@@ -15,7 +15,7 @@ import { checkUrl, fetchMore, fetchStart } from '../services/fetchurl';
 import { EXPORT_PAGE, exportPage, IMPORT_BATCH, importRows, TABLES } from '../services/backup';
 import { cachedStats, invalidateStats, liveUsage, putStats, STAT_KEYS, usageFromCounters } from '../services/stats';
 import { ensureParts, IMMUTABLE, loadBlob, serveNode } from '../services/serve';
-import { commitUpload, foldReceipts, initUpload, openTicket, openTicketBare, putChunk, uploadStream } from '../services/upload';
+import { commitUpload, foldReceipts, initUpload, openMultipart, openTicket, openTicketBare, putChunk, uploadStream } from '../services/upload';
 import { type BatchReq, runBatch } from '../services/batch';
 import { type Category, CATEGORIES, categorySql } from '../lib/category';
 import { trash } from './trash';
@@ -408,7 +408,17 @@ api.post('/upload', requireScope('write'), async (c) => {
   const expiresAt = ttlAt(c.req.query('expiresIn'));
   const parent = await mkdirp(c.env, p.rootId, path);
   const results = [];
-  if (ct.startsWith('multipart/form-data')) {
+  const len = Number(c.req.header('Content-Length'));
+  if (ct.startsWith('multipart/form-data') && c.req.raw.body && Number.isFinite(len)) {
+    // 不用 formData(): 它在 Worker 里缓冲并解析整个表单, CPU 随文件大小涨 (#25), 见 openMultipart
+    const form = await openMultipart(c.req.raw.body, ct, len);
+    for (const f of form.files) {
+      const name = c.req.query('rename') === '1' ? renameRandom(f.name): f.name;
+      const node = await uploadStream(c.env, p, { parentId: parent.id, parent, name, size: f.size, mime: f.type || undefined, overwrite, expiresAt }, f.data, form.finish);
+      results.push({ node: publicNode(node), url: await linkFor(c, node) });
+    }
+  } else if (ct.startsWith('multipart/form-data')) {
+    // 没有 Content-Length (分块传输) 的表单很少见, 只能整体解析
     const form = await c.req.formData();
     for (const [, v] of form.entries()) {
       if (typeof v === 'string') continue;
@@ -419,7 +429,6 @@ api.post('/upload', requireScope('write'), async (c) => {
     }
   } else {
     const name = c.req.query('name');
-    const len = Number(c.req.header('Content-Length'));
     if (!name || !Number.isFinite(len)) throw new HttpError(400, 'raw upload needs ?name= and Content-Length');
     const node = await uploadStream(c.env, p, { parentId: parent.id, parent, name, size: len, mime: ct || undefined, overwrite, expiresAt }, c.req.raw.body ?? new ReadableStream({ start: (ctl) => ctl.close() }));
     results.push({ node: publicNode(node), url: await linkFor(c, node) });

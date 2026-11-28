@@ -9,9 +9,10 @@
 import type { Env, Principal } from '../env';
 import { chunkSizeOf } from '../env';
 import {
-  activeChannels, coolDown, markDead, pickBot, pickChannel, sendChunkStream, TgFatal, TgRateLimit, usableBots,
+  activeChannels, type ChunkBody, coolDown, markDead, pickBot, pickChannel, sendChunkStream, TgFatal, TgRateLimit, usableBots,
 } from '../drivers/tg';
 import { tokenAlive } from '../lib/auth';
+import { BodyError, bodyHttpError, ByteReader, pumpBytes } from '../lib/bytes';
 import { openJson, sealJson } from '../lib/sign';
 import { assertAccess, childByName, getNode, type NodeRow, trashNode } from '../lib/tree';
 import { cleanMime, HttpError, newId, now, validName } from '../lib/util';
@@ -172,8 +173,10 @@ export async function openTicketBare(env: Env, sealed: string): Promise<Ticket> 
 /**
  * 上传一个分片, 只尝试一次: 遇到 TG 限流直接回 429 + Retry-After, 由客户端重试 (下次会换 Bot)。
  * 不在 Worker 里等待或缓冲, 请求体流式直通 TG。
+ * 请求体那一侧的失败 (客户端断开, 比声明的短) 回 400, 不冷却 Bot: 以前一律冷却 30 秒,
+ * 单 Bot 部署上一个慢链路客户端断线就让所有上传 429 半分钟 (#25)
  */
-export async function putChunk(env: Env, t: Ticket, idx: number, body: ReadableStream<Uint8Array>, len: number): Promise<string> {
+export async function putChunk(env: Env, t: Ticket, idx: number, body: ChunkBody, len: number): Promise<string> {
   const count = chunkCountOf(t.z, t.k);
   if (!Number.isInteger(idx) || idx < 0 || idx >= count) throw new HttpError(400, 'chunk index out of range');
   const want = expectedChunkSize(t.z, t.k, idx);
@@ -186,6 +189,7 @@ export async function putChunk(env: Env, t: Ticket, idx: number, body: ReadableS
     const rc: Receipt = { id: t.id, i: idx, c: t.c, m: r.messageId, b: bot.id, f: r.fileId, s: want };
     return sealJson(env.SIGNING_KEY, RECEIPT, rc);
   } catch (e) {
+    if (e instanceof BodyError) throw bodyHttpError(e);
     if (e instanceof TgRateLimit) {
       coolDown(bot.id, Math.ceil(e.retryAfterSec * 1200));
       const others = bots.length > 1 ? 1 : e.retryAfterSec;
@@ -302,28 +306,36 @@ async function linkNode(env: Env, parentId: string, name: string, size: number, 
 
 /**
  * 服务端一次性上传 (表单, 原始 body, WebDAV PUT)。
- * 流按分片大小切成子流依次直通 TG, 只切视图不复制字节。
+ * 只有 1 片时请求体原生直通 TG (JS 不碰字节); 多片时按 1 MiB 块读, 每片写够字节数就换下一片 (#25)。
  * 限流时无法重放已消费的流, 直接把 429 返回给客户端。
  */
-export async function uploadStream(env: Env, p: Principal, inp: InitInput, stream: ReadableStream<Uint8Array>): Promise<NodeRow> {
+export async function uploadStream(
+  env: Env, p: Principal, inp: InitInput, stream: ReadableStream<Uint8Array> | ByteReader, verify?: () => Promise<void>,
+): Promise<NodeRow> {
   const init = await initUpload(env, p, inp);
   if (init.done) {
-    await stream.cancel().catch(() => {});
+    if (stream instanceof ByteReader) stream.release();
+    else await stream.cancel().catch(() => {});
     return init.node;
   }
   const t = await openTicket(env, p, init.ticket);
   const receipts: string[] = [];
-  const reader = stream.getReader();
-  const carry = { buf: null as Uint8Array | null };
-  for (let i = 0; i < init.chunkCount; i++) {
-    const len = expectedChunkSize(t.z, t.k, i);
-    receipts.push(await putChunk(env, t, i, takeBytes(reader, carry, len), len));
+  if (init.chunkCount === 1 && !(stream instanceof ByteReader)) {
+    receipts.push(await putChunk(env, t, 0, stream, t.z));
+  } else {
+    const src = stream instanceof ByteReader ? stream : new ByteReader(stream);
+    for (let i = 0; i < init.chunkCount; i++) {
+      const len = expectedChunkSize(t.z, t.k, i);
+      receipts.push(await putChunk(env, t, i, (w) => pumpBytes(src, len, w), len));
+    }
+    if (!(stream instanceof ByteReader)) src.release();
   }
-  reader.releaseLock();
+  // 大表单: 核对结尾分隔线, 对不上就不提交 (已发出的 TG 消息没有引用, 由维护清理)
+  if (verify) await verify();
   return commitUpload(env, t, receipts);
 }
 
-/** 从 reader 里取恰好 n 字节作为一个子流; 多读的部分留在 carry 里给下一个子流 */
+/** 从 reader 里取恰好 n 字节作为一个子流; 多读的部分留在 carry 里给下一个子流 (URL 远程上传用, 见 fetchurl.ts) */
 export function takeBytes(
   reader: ReadableStreamDefaultReader<Uint8Array>, carry: { buf: Uint8Array | null }, n: number,
 ): ReadableStream<Uint8Array> {
@@ -347,4 +359,144 @@ export function takeBytes(
       if (left <= 0) ctl.close();
     },
   });
+}
+
+// ---------- multipart/form-data, 不用 formData() (#25) ----------
+// formData() 把整个请求体读进内存再解析, CPU 随文件大小线性涨 (实测 4 MiB 132 ms, 12 MiB 139 ms)。
+// 这里: 表单 ≤ MULTIPART_BUFFER_MAX 时一次读进内存 (1 次 JS 迭代), 用原生 Buffer.indexOf 找分隔线, 支持多个文件;
+// 更大的表单按 "只有一个文件且是最后一个字段" 流式处理: 文件长度 = Content-Length - 文件前的字节 - 结尾分隔线,
+// 边传边查文件里有没有分隔线, 传完再核对结尾, 不符合 (后面还有字段或文件) 就不提交, 回 400。
+// curl -F / 浏览器 / PicGo / ShareX 都是这个形状。
+
+export const MULTIPART_BUFFER_MAX = 4 * 1024 * 1024;
+/** 第一个文件之前的字段和头最多这么长 */
+const MULTIPART_HEAD_MAX = 64 * 1024;
+
+export interface FormFile { name: string; type: string; size: number; data: ByteReader }
+
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+export function multipartBoundary(ct: string): string {
+  const m = /boundary=(?:"([^"]+)"|([^;\s]+))/i.exec(ct);
+  const b = m?.[1] ?? m?.[2];
+  if (!b || b.length > 200) throw new HttpError(400, 'bad multipart boundary');
+  return b;
+}
+
+function indexOf(hay: Uint8Array, needle: Uint8Array, from = 0): number {
+  const B = (globalThis as { Buffer?: { from(a: ArrayBufferLike, o: number, l: number): Uint8Array & { indexOf(n: Uint8Array, f: number): number } } }).Buffer;
+  if (B) return B.from(hay.buffer, hay.byteOffset, hay.byteLength).indexOf(needle, from);
+  outer: for (let i = hay.indexOf(needle[0], from); i >= 0 && i <= hay.length - needle.length; i = hay.indexOf(needle[0], i + 1)) {
+    for (let k = 1; k < needle.length; k++) if (hay[i + k] !== needle[k]) continue outer;
+    return i;
+  }
+  return -1;
+}
+
+/** 解析一个字段的头 (Content-Disposition, Content-Type) */
+function partHeaders(raw: string): { field: string; filename: string | null; type: string } {
+  const cd = /content-disposition:([^\r\n]*)/i.exec(raw)?.[1] ?? '';
+  const fn = /filename\*=UTF-8''([^;\r\n]+)/i.exec(cd) ?? /filename="([^"]*)"/i.exec(cd) ?? /filename=([^;\s]+)/i.exec(cd);
+  let filename: string | null = null;
+  if (fn) { try { filename = /filename\*/i.test(fn[0]) ? decodeURIComponent(fn[1]) : fn[1]; } catch { filename = fn[1]; } }
+  return {
+    field: /name="([^"]*)"/i.exec(cd.replace(/filename[^;]*/gi, ''))?.[1] ?? '',
+    filename,
+    type: /content-type:\s*([^\r\n]*)/i.exec(raw)?.[1].trim() ?? '',
+  };
+}
+
+/** 整个表单在内存里: 按分隔线切出所有文件 (视图, 不复制) */
+export function parseMultipart(body: Uint8Array, boundary: string): { name: string; type: string; data: Uint8Array }[] {
+  const delim = enc.encode(`--${boundary}`);
+  const crlf2 = enc.encode('\r\n\r\n');
+  const next = enc.encode(`\r\n--${boundary}`);
+  const out: { name: string; type: string; data: Uint8Array }[] = [];
+  let pos = indexOf(body, delim);
+  if (pos < 0) throw new HttpError(400, 'bad multipart body');
+  for (;;) {
+    pos += delim.length;
+    if (body[pos] === 45 && body[pos + 1] === 45) break; // "--": 结尾
+    const he = indexOf(body, crlf2, pos);
+    if (he < 0) throw new HttpError(400, 'bad multipart body');
+    const h = partHeaders(dec.decode(body.subarray(pos, he)));
+    const start = he + 4;
+    const end = indexOf(body, next, start);
+    if (end < 0) throw new HttpError(400, 'bad multipart body');
+    if (h.filename !== null) out.push({ name: h.filename, type: h.type, data: body.subarray(start, end) });
+    pos = end + 2;
+  }
+  return out;
+}
+
+/**
+ * 依次产出表单里的文件。大表单只产出一个, 调用方传完后要调 finish() 核对结尾。
+ */
+export async function openMultipart(stream: ReadableStream<Uint8Array>, ct: string, len: number): Promise<{ files: FormFile[]; finish: () => Promise<void> }> {
+  const boundary = multipartBoundary(ct);
+  const br = new ByteReader(stream);
+  if (len <= MULTIPART_BUFFER_MAX) {
+    const body = await br.read(len);
+    br.release();
+    if (body.length < len) throw new HttpError(400, 'body shorter than declared size');
+    const files = parseMultipart(body, boundary).map((f) => ({ name: f.name, type: f.type, size: f.data.length, data: new ByteReader(null, f.data) }));
+    return { files, finish: async () => {} };
+  }
+  // 流式: 读到第一个文件的头为止 (按块读, 最多 MULTIPART_HEAD_MAX)
+  const closing = enc.encode(`\r\n--${boundary}--\r\n`);
+  const delim = enc.encode(`--${boundary}`);
+  const crlf2 = enc.encode('\r\n\r\n');
+  const next = enc.encode(`\r\n--${boundary}`);
+  let head = await br.read(Math.min(len, MULTIPART_HEAD_MAX));
+  let pos = indexOf(head, delim);
+  if (pos < 0) throw new HttpError(400, 'bad multipart body');
+  for (;;) {
+    pos += delim.length;
+    const he = indexOf(head, crlf2, pos);
+    if (he < 0) throw new HttpError(400, 'multipart: fields before the file too large');
+    const h = partHeaders(dec.decode(head.subarray(pos, he)));
+    const start = he + 4;
+    if (h.filename !== null) {
+      const size = len - start - closing.length;
+      if (size < 0) throw new HttpError(400, 'bad multipart body');
+      br.unshift(head.subarray(start));
+      head = new Uint8Array(0);
+      // 文件后面要是还有字段, 结尾照样是 closing, 长度推算会把它们算进文件里。
+      // 按 RFC 2046 分隔线不会出现在内容里, 所以边传边用原生 indexOf 查 "\r\n--boundary" (连带块与块的接缝), 查到就不提交
+      let seen = 0;
+      let found = false;
+      let keep = new Uint8Array(0);
+      br.tap = (b) => {
+        if (found || seen >= size) return;
+        const part = b.subarray(0, Math.min(b.length, size - seen));
+        seen += part.length;
+        if (keep.length) {
+          const seam = new Uint8Array(keep.length + Math.min(part.length, next.length - 1));
+          seam.set(keep);
+          seam.set(part.subarray(0, seam.length - keep.length), keep.length);
+          if (indexOf(seam, next) >= 0) { found = true; return; }
+        }
+        if (indexOf(part, next) >= 0) { found = true; return; }
+        const k = next.length - 1;
+        if (part.length >= k) keep = part.slice(part.length - k);
+        else { const j = new Uint8Array(keep.length + part.length); j.set(keep); j.set(part, keep.length); keep = j.slice(Math.max(0, j.length - k)); }
+      };
+      const file: FormFile = { name: h.filename, type: h.type, size, data: br };
+      return {
+        files: [file],
+        finish: async () => {
+          br.tap = null;
+          const rest = await br.read(closing.length + 1);
+          br.release();
+          if (found || rest.length !== closing.length || indexOf(rest, closing) !== 0) {
+            throw new HttpError(400, `multipart over ${MULTIPART_BUFFER_MAX} bytes must contain exactly one file as the last field; use a raw body (?name=) or /uploads for more`);
+          }
+        },
+      };
+    }
+    const end = indexOf(head, next, start);
+    if (end < 0) throw new HttpError(400, 'multipart: fields before the file too large');
+    pos = end + 2;
+  }
 }

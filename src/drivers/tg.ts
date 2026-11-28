@@ -1,11 +1,12 @@
 /**
  * Telegram Bot API 驱动
- * - 上传: sendDocument, 请求体流式拼成 multipart, Worker 不缓冲, 不复制字节
+ * - 上传: sendDocument, 请求体流式拼成 multipart, Worker 不缓冲, 不复制字节; JS 迭代次数和网络快慢无关 (#25)
  * - 下载: getFile (≤20MB) 拿 file_path, 再从 /file/bot<token>/<path> 拉取
  * - file_path 和 Bot 冷却状态放在 isolate 内存里; file_path 另在 Cache API 里留一份给别的 isolate (只用于每个响应的第一片, 见 serve.ts)
  * - file_id 只对上传它的 Bot 有效; Bot 失效时用 forwardMessage 让别的 Bot 重新拿 file_id
  */
 import type { Env } from '../env';
+import { BodyError } from '../lib/bytes';
 import { HttpError, now } from '../lib/util';
 
 let API = 'https://api.telegram.org';
@@ -159,10 +160,16 @@ export function multipartFrame(boundary: string, fields: Record<string, string>,
 }
 
 /**
- * 流式发送一个分片。body 必须恰好 size 字节。
- * workerd 下用 FixedLengthStream: 字节由运行时原生搬运, 并自动带 Content-Length
+ * 分片内容: 恰好 size 字节的流 (原生 pipeTo, JS 不碰字节), 或往 writer 里写恰好 size 字节的函数 (按块写, 见 lib/bytes)
  */
-export async function sendChunkStream(bot: BotRow, channelId: string, body: ReadableStream<Uint8Array>, size: number, filename: string) {
+export type ChunkBody = ReadableStream<Uint8Array> | ((w: WritableStreamDefaultWriter<Uint8Array>) => Promise<void>);
+
+/**
+ * 流式发送一个分片。body 必须恰好 size 字节。
+ * workerd 下用 FixedLengthStream: 字节由运行时原生搬运, 并自动带 Content-Length。
+ * 请求体那一侧先出错 (客户端断开, 比声明的短) 时抛 BodyError, 调用方据此回 400 而不是冷却 Bot (#25)
+ */
+export async function sendChunkStream(bot: BotRow, channelId: string, body: ChunkBody, size: number, filename: string) {
   const boundary = `hxd${crypto.randomUUID().replace(/-/g, '')}`;
   const { head, tail } = multipartFrame(boundary, {
     chat_id: channelId,
@@ -173,27 +180,56 @@ export async function sendChunkStream(bot: BotRow, channelId: string, body: Read
   const total = head.length + size + tail.length;
   const FLS = (globalThis as { FixedLengthStream?: new (n: number) => TransformStream<Uint8Array, Uint8Array> }).FixedLengthStream;
   const { readable, writable } = FLS ? new FLS(total) : new TransformStream<Uint8Array, Uint8Array>();
+  // 谁先失败: 请求体那一侧 (body) 还是 TG 那一侧 (tg)
+  const st: { first: 'body' | 'tg' | null; bodyErr: unknown } = { first: null, bodyErr: null };
   const pump = (async () => {
-    const w = writable.getWriter();
-    await w.write(head);
-    w.releaseLock();
-    await body.pipeTo(writable, { preventClose: true });
-    const w2 = writable.getWriter();
-    await w2.write(tail);
-    await w2.close();
+    let w = writable.getWriter();
+    try {
+      await w.write(head);
+      if (typeof body === 'function') {
+        await body(w);
+      } else {
+        w.releaseLock();
+        await body.pipeTo(writable, { preventClose: true });
+        w = writable.getWriter();
+      }
+      await w.write(tail);
+      await w.close();
+    } catch (e) {
+      st.first ??= 'body';
+      st.bodyErr = e ?? new Error('body failed');
+      await w.abort(e).catch(() => {});
+    }
   })();
-  const sending = fetch(`${API}/bot${bot.token}/sendDocument`, {
-    method: 'POST',
-    headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}`, ...(FLS ? {} : { 'Content-Length': String(total) }) },
-    body: readable,
-    // node 测试环境需要 duplex
-    ...({ duplex: 'half' } as object),
-  });
-  const [res] = await Promise.all([sending, pump]);
-  const msg = await parseTg<TgMessage>(res, 'sendDocument');
+  let res: Response;
+  try {
+    res = await fetch(`${API}/bot${bot.token}/sendDocument`, {
+      method: 'POST',
+      headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}`, ...(FLS ? {} : { 'Content-Length': String(total) }) },
+      body: readable,
+      // node 测试环境需要 duplex
+      ...({ duplex: 'half' } as object),
+    });
+  } catch (e) {
+    st.first ??= 'tg';
+    await pump;
+    if (st.first === 'body' || st.bodyErr instanceof BodyError) throw asBodyError(st.bodyErr);
+    throw e;
+  }
+  await pump;
+  let msg: TgMessage;
+  try {
+    msg = await parseTg<TgMessage>(res, 'sendDocument');
+  } catch (e) {
+    // TG 先拒绝 (限流等) 时请求体写入也会跟着失败, 以 TG 的错误为准; 只有请求体先失败才算客户端的
+    if (st.first === 'body') throw asBodyError(st.bodyErr);
+    throw e;
+  }
   if (!msg.document?.file_id) throw new Error('telegram returned no document');
   return { messageId: msg.message_id, fileId: msg.document.file_id };
 }
+
+const asBodyError = (e: unknown) => (e instanceof BodyError ? e : new BodyError(String(e)));
 
 // ---------- 下载 ----------
 

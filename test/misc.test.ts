@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { openJson, sealJson, signLink, verifyLink } from '../src/lib/sign';
 import { splitPath, validName } from '../src/lib/util';
-import { chunkCountOf, expectedChunkSize, takeBytes } from '../src/services/upload';
+import { chunkCountOf, expectedChunkSize, MULTIPART_BUFFER_MAX, openMultipart, parseMultipart, takeBytes } from '../src/services/upload';
 import { multipartFrame, sliceStream } from '../src/drivers/tg';
+import { BLOCK, BodyError, ByteReader, pumpBytes } from '../src/lib/bytes';
 import { fitBudget } from '../src/services/serve';
 
 describe('签名直链', () => {
@@ -81,7 +82,51 @@ function streamOf(parts: number[]): ReadableStream<Uint8Array> {
   });
 }
 
-describe('流切片', () => {
+/** 收集写进 writable 的字节 */
+function sink() {
+  const got: number[] = [];
+  let writes = 0;
+  const ws = new WritableStream<Uint8Array>({ write(c) { writes++; if (c.length < 4096) got.push(...c); } });
+  return { ws, got, writes: () => writes };
+}
+
+describe('流切片 (#25)', () => {
+  it('ByteReader 按固定大小读, 不丢字节', async () => {
+    const r = new ByteReader(streamOf([7, 3, 11, 1]));
+    const out: number[][] = [];
+    for (let i = 0; i < chunkCountOf(22, 5); i++) out.push([...(await r.read(expectedChunkSize(22, 5, i)))]);
+    expect(out.map((x) => x.length)).toEqual([5, 5, 5, 5, 2]);
+    expect(out.flat()).toEqual([...Array(22).keys()]);
+  });
+  it('byte 流走 BYOB, 网络切得再碎, 每块也只交给 JS 一次', async () => {
+    let i = 0;
+    const src = new ReadableStream({
+      type: 'bytes',
+      pull(ctl) {
+        if (i >= 100) return ctl.close();
+        ctl.enqueue(new Uint8Array([i++])); // 每次只来 1 字节, 模拟慢链路
+      },
+    });
+    const r = new ByteReader(src);
+    expect(r.clean).toBe(true);
+    const { ws, got, writes } = sink();
+    const w = ws.getWriter();
+    await pumpBytes(r, 100, w, 40);
+    await w.close();
+    expect(got).toEqual([...Array(100).keys()]);
+    expect(writes()).toBe(3); // 40 + 40 + 20, 和来了多少个 1 字节的包无关
+  });
+  it('pumpBytes 不够字节数时抛 BodyError', async () => {
+    const { ws } = sink();
+    await expect(pumpBytes(new ByteReader(streamOf([3])), 5, ws.getWriter())).rejects.toBeInstanceOf(BodyError);
+  });
+  it('内存里的数据: 读出来是视图, 不复制', async () => {
+    const buf = new Uint8Array([1, 2, 3, 4, 5]);
+    const r = new ByteReader(null, buf);
+    const a = await r.read(2);
+    expect(a.buffer).toBe(buf.buffer);
+    expect([...(await r.read(9))]).toEqual([3, 4, 5]);
+  });
   it('takeBytes 按固定大小切成子流, 不丢字节', async () => {
     const reader = streamOf([7, 3, 11, 1]).getReader();
     const carry = { buf: null as Uint8Array | null };
@@ -97,6 +142,72 @@ describe('流切片', () => {
     const out = streamOf([4, 4, 4]).pipeThrough(sliceStream(3, 6));
     const bytes = new Uint8Array(await new Response(out).arrayBuffer());
     expect([...bytes]).toEqual([3, 4, 5, 6, 7, 8]);
+  });
+});
+
+const te = new TextEncoder();
+function form(boundary: string, parts: [string, string, string | Uint8Array][], trailer = '\r\n'): Uint8Array {
+  const chunks: Uint8Array[] = [];
+  for (const [name, filename, data] of parts) {
+    const fn = filename ? `; filename="${filename}"\r\nContent-Type: application/octet-stream` : '';
+    chunks.push(te.encode(`--${boundary}\r\nContent-Disposition: form-data; name="${name}"${fn}\r\n\r\n`));
+    chunks.push(typeof data === 'string' ? te.encode(data) : data);
+    chunks.push(te.encode('\r\n'));
+  }
+  chunks.push(te.encode(`--${boundary}--${trailer}`));
+  const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+  let o = 0;
+  for (const c of chunks) { out.set(c, o); o += c.length; }
+  return out;
+}
+const bytesStream = (b: Uint8Array, piece = 4096) => {
+  let o = 0;
+  return new ReadableStream({
+    type: 'bytes',
+    pull(ctl) {
+      // 规范要求关闭后对挂起的 BYOB 读 respond(0) 才会返回 done (workerd 的原生流自己处理)
+      if (o >= b.length) { ctl.close(); ctl.byobRequest?.respond(0); return; }
+      ctl.enqueue(b.slice(o, o + piece));
+      o += piece;
+    },
+  });
+};
+
+describe('multipart 不用 formData (#25)', () => {
+  it('小表单: 多个文件, 跳过文本字段, 文件内容里有像分隔线的字节也不误切', () => {
+    const body = form('XyZ', [['path', '', '/a'], ['file', 'a.txt', 'hello\r\n--Xy'], ['file', '图.png', new Uint8Array([0, 13, 10, 45, 45])]]);
+    const files = parseMultipart(body, 'XyZ');
+    expect(files.map((f) => f.name)).toEqual(['a.txt', '图.png']);
+    expect(new TextDecoder().decode(files[0].data)).toBe('hello\r\n--Xy');
+    expect([...files[1].data]).toEqual([0, 13, 10, 45, 45]);
+  });
+  it('大表单: 流式, 文件长度由 Content-Length 推出, 结尾核对通过', async () => {
+    const data = new Uint8Array(MULTIPART_BUFFER_MAX + 1000).map((_, i) => i * 7);
+    const body = form('b0', [['note', '', 'x'], ['file', 'big.bin', data]]);
+    const f = await openMultipart(bytesStream(body), 'multipart/form-data; boundary=b0', body.length);
+    expect(f.files.length).toBe(1);
+    expect(f.files[0].size).toBe(data.length);
+    const got = await f.files[0].data.read(data.length);
+    expect(got.length).toBe(data.length);
+    expect(got[data.length - 1]).toBe(data[data.length - 1]);
+    await f.finish();
+  });
+  it('大表单: 文件后面还有字段 → 结尾对不上, 400', async () => {
+    const data = new Uint8Array(MULTIPART_BUFFER_MAX + 10);
+    const body = form('b1', [['file', 'big.bin', data], ['after', '', 'x']]);
+    const f = await openMultipart(bytesStream(body), 'multipart/form-data; boundary=b1', body.length);
+    const { ws } = sink();
+    await pumpBytes(f.files[0].data, f.files[0].size, ws.getWriter());
+    await expect(f.finish()).rejects.toMatchObject({ status: 400 });
+  });
+  it('大表单: 分隔线正好跨在两块之间也能查到', async () => {
+    const data = new Uint8Array(MULTIPART_BUFFER_MAX + 10);
+    data.set(te.encode('\r\n--b2'), BLOCK - 3);
+    const body = form('b2', [['file', 'big.bin', data]]);
+    const f = await openMultipart(bytesStream(body), 'multipart/form-data; boundary=b2', body.length);
+    const { ws } = sink();
+    await pumpBytes(f.files[0].data, f.files[0].size, ws.getWriter());
+    await expect(f.finish()).rejects.toMatchObject({ status: 400 });
   });
 });
 
