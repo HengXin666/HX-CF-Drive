@@ -292,10 +292,10 @@ on('POST', '/upload', 'write', async ({ req, url }) => {
   if ((req.headers.get('Content-Type') ?? '').startsWith('multipart/form-data')) {
     const entries = [...(await req.formData()).entries()];
     for (const [, v] of entries) if (typeof v !== 'string') files.push({ name: rename(v.name), data: v, mime: v.type || null });
-    // 和服务端一致 (#25): 超过 4 MiB 的表单只能有一个文件, 且是最后一个字段
+    // 和服务端一致 (#25): 整个表单 ≤ 1 MiB, 更大的 413
     const total = Number(req.headers.get('Content-Length')) || files.reduce((n, f) => n + f.data.size, 0);
-    if (total > 4 * 1024 * 1024 && (files.length !== 1 || typeof entries[entries.length - 1][1] === 'string')) {
-      throw new HttpError(400, 'multipart over 4194304 bytes must contain exactly one file as the last field; use a raw body (?name=) or /uploads for more');
+    if (total > 1024 * 1024) {
+      throw new HttpError(413, 'multipart/form-data is limited to 1048576 bytes; send larger files as a raw body (POST /api/v1/upload?name=..., curl --data-binary @file) or use chunked upload (/api/v1/uploads)');
     }
   } else {
     const name = url.searchParams.get('name');

@@ -310,7 +310,7 @@ async function linkNode(env: Env, parentId: string, name: string, size: number, 
  * 限流时无法重放已消费的流, 直接把 429 返回给客户端。
  */
 export async function uploadStream(
-  env: Env, p: Principal, inp: InitInput, stream: ReadableStream<Uint8Array> | ByteReader, verify?: () => Promise<void>,
+  env: Env, p: Principal, inp: InitInput, stream: ReadableStream<Uint8Array> | ByteReader,
 ): Promise<NodeRow> {
   const init = await initUpload(env, p, inp);
   if (init.done) {
@@ -330,47 +330,17 @@ export async function uploadStream(
     }
     if (!(stream instanceof ByteReader)) src.release();
   }
-  // 大表单: 核对结尾分隔线, 对不上就不提交 (已发出的 TG 消息没有引用, 由维护清理)
-  if (verify) await verify();
   return commitUpload(env, t, receipts);
-}
-
-/** 从 reader 里取恰好 n 字节作为一个子流; 多读的部分留在 carry 里给下一个子流 (URL 远程上传用, 见 fetchurl.ts) */
-export function takeBytes(
-  reader: ReadableStreamDefaultReader<Uint8Array>, carry: { buf: Uint8Array | null }, n: number,
-): ReadableStream<Uint8Array> {
-  let left = n;
-  return new ReadableStream<Uint8Array>({
-    async pull(ctl) {
-      if (left <= 0) return ctl.close();
-      let piece = carry.buf;
-      carry.buf = null;
-      if (!piece) {
-        const { done, value } = await reader.read();
-        if (done) return ctl.error(new HttpError(400, 'body shorter than declared size'));
-        piece = value;
-      }
-      if (piece.length > left) {
-        carry.buf = piece.subarray(left);
-        piece = piece.subarray(0, left);
-      }
-      left -= piece.length;
-      ctl.enqueue(piece);
-      if (left <= 0) ctl.close();
-    },
-  });
 }
 
 // ---------- multipart/form-data, 不用 formData() (#25) ----------
 // formData() 把整个请求体读进内存再解析, CPU 随文件大小线性涨 (实测 4 MiB 132 ms, 12 MiB 139 ms)。
-// 这里: 表单 ≤ MULTIPART_BUFFER_MAX 时一次读进内存 (1 次 JS 迭代), 用 indexOf (下面) 找分隔线, 支持多个文件;
-// 更大的表单按 "只有一个文件且是最后一个字段" 流式处理: 文件长度 = Content-Length - 文件前的字节 - 结尾分隔线,
-// 边传边查文件里有没有分隔线, 传完再核对结尾, 不符合 (后面还有字段或文件) 就不提交, 回 400。
-// curl -F / 浏览器 / PicGo / ShareX 都是这个形状。
+// 这里整个表单一次读进内存 (readAtLeast, 1 次 JS 迭代), 用 indexOf (下面) 找分隔线, 支持多个文件。
+// 表单限制在 MULTIPART_MAX 以内: 找分隔线要在 JS 里扫一遍字节, 冷 isolate 上 6 MiB 就要 25~41 ms,
+// 超过 Free 计划每请求 10 ms。更大的文件用原始 body (?name=, curl --data-binary) 或分片上传, 它们 JS 不碰字节。
 
-export const MULTIPART_BUFFER_MAX = 4 * 1024 * 1024;
-/** 第一个文件之前的字段和头最多这么长 */
-const MULTIPART_HEAD_MAX = 64 * 1024;
+export const MULTIPART_MAX = 1024 * 1024;
+export const MULTIPART_TOO_LARGE = `multipart/form-data is limited to ${MULTIPART_MAX} bytes; send larger files as a raw body (POST /api/v1/upload?name=..., curl --data-binary @file) or use chunked upload (/api/v1/uploads)`;
 
 export interface FormFile { name: string; type: string; size: number; data: ByteReader }
 
@@ -446,72 +416,23 @@ export function parseMultipart(body: Uint8Array, boundary: string): { name: stri
 }
 
 /**
- * 依次产出表单里的文件。大表单只产出一个, 调用方传完后要调 finish() 核对结尾。
+ * 读出表单里的所有文件。len 是 Content-Length (没有时传 NaN: 最多读 MULTIPART_MAX + 1 字节, 超过就 413)。
  */
-export async function openMultipart(stream: ReadableStream<Uint8Array>, ct: string, len: number): Promise<{ files: FormFile[]; finish: () => Promise<void> }> {
+export async function openMultipart(stream: ReadableStream<Uint8Array>, ct: string, len: number): Promise<FormFile[]> {
   const boundary = multipartBoundary(ct);
+  const known = Number.isFinite(len);
+  if (known && len > MULTIPART_MAX) throw new HttpError(413, MULTIPART_TOO_LARGE);
   const br = new ByteReader(stream);
-  if (len <= MULTIPART_BUFFER_MAX) {
-    const body = await br.read(len);
-    br.release();
-    if (body.length < len) throw new HttpError(400, 'body shorter than declared size');
-    const files = parseMultipart(body, boundary).map((f) => ({ name: f.name, type: f.type, size: f.data.length, data: new ByteReader(null, f.data) }));
-    return { files, finish: async () => {} };
+  let body: Uint8Array;
+  try {
+    body = await br.read(known ? len : MULTIPART_MAX + 1);
+  } catch (e) {
+    await br.cancel();
+    if (e instanceof BodyError) throw bodyHttpError(e);
+    throw e;
   }
-  // 流式: 读到第一个文件的头为止 (按块读, 最多 MULTIPART_HEAD_MAX)
-  const closing = enc.encode(`\r\n--${boundary}--\r\n`);
-  const delim = enc.encode(`--${boundary}`);
-  const crlf2 = enc.encode('\r\n\r\n');
-  const next = enc.encode(`\r\n--${boundary}`);
-  let head = await br.read(Math.min(len, MULTIPART_HEAD_MAX));
-  let pos = indexOf(head, delim);
-  if (pos < 0) throw new HttpError(400, 'bad multipart body');
-  for (;;) {
-    pos += delim.length;
-    const he = indexOf(head, crlf2, pos);
-    if (he < 0) throw new HttpError(400, 'multipart: fields before the file too large');
-    const h = partHeaders(dec.decode(head.subarray(pos, he)));
-    const start = he + 4;
-    if (h.filename !== null) {
-      const size = len - start - closing.length;
-      if (size < 0) throw new HttpError(400, 'bad multipart body');
-      br.unshift(head.subarray(start));
-      head = new Uint8Array(0);
-      // 文件后面要是还有字段, 结尾照样是 closing, 长度推算会把它们算进文件里。
-      // 按 RFC 2046 分隔线不会出现在内容里, 所以边传边用原生 indexOf 查 "\r\n--boundary" (连带块与块的接缝), 查到就不提交
-      let seen = 0;
-      let found = false;
-      let keep = new Uint8Array(0);
-      br.tap = (b) => {
-        if (found || seen >= size) return;
-        const part = b.subarray(0, Math.min(b.length, size - seen));
-        seen += part.length;
-        if (keep.length) {
-          const seam = new Uint8Array(keep.length + Math.min(part.length, next.length - 1));
-          seam.set(keep);
-          seam.set(part.subarray(0, seam.length - keep.length), keep.length);
-          if (indexOf(seam, next) >= 0) { found = true; return; }
-        }
-        if (indexOf(part, next) >= 0) { found = true; return; }
-        const k = next.length - 1;
-        if (part.length >= k) keep = part.slice(part.length - k);
-        else { const j = new Uint8Array(keep.length + part.length); j.set(keep); j.set(part, keep.length); keep = j.slice(Math.max(0, j.length - k)); }
-      };
-      const file: FormFile = { name: h.filename, type: h.type, size, data: br };
-      return {
-        files: [file],
-        finish: async () => {
-          br.tap = null;
-          const rest = await br.read(closing.length + 1);
-          br.release();
-          if (found || rest.length !== closing.length || indexOf(rest, closing) !== 0) {
-            throw new HttpError(400, `multipart over ${MULTIPART_BUFFER_MAX} bytes must contain exactly one file as the last field; use a raw body (?name=) or /uploads for more`);
-          }
-        },
-      };
-    }
-    const end = indexOf(head, next, start);
-    if (end < 0) throw new HttpError(400, 'multipart: fields before the file too large');
-    pos = end + 2;
-  }
+  if (body.length > MULTIPART_MAX) { await br.cancel(); throw new HttpError(413, MULTIPART_TOO_LARGE); }
+  br.release();
+  if (known && body.length < len) throw new HttpError(400, 'body shorter than declared size');
+  return parseMultipart(body, boundary).map((f) => ({ name: f.name, type: f.type, size: f.data.length, data: new ByteReader(null, f.data) }));
 }

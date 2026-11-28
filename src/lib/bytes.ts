@@ -24,8 +24,6 @@ export class ByteReader {
   private byob: Byob | null = null;
   private def: ReadableStreamDefaultReader<Uint8Array> | null = null;
   private carry: Uint8Array | null;
-  /** 每次 read 读出的数据先给它看一眼 (multipart 用来查文件里有没有分隔线) */
-  tap: ((b: Uint8Array) => void) | null = null;
 
   /** stream 为 null 时只读 head 里的字节 (已在内存里的数据) */
   constructor(stream: ReadableStream<Uint8Array> | null, head?: Uint8Array) {
@@ -57,7 +55,6 @@ export class ByteReader {
     if (this.carry && this.carry.length >= n) {
       const out = this.carry.subarray(0, n);
       this.carry = this.carry.length > n ? this.carry.subarray(n) : null;
-      this.tap?.(out);
       return out;
     }
     let buf = new ArrayBuffer(n);
@@ -90,9 +87,7 @@ export class ByteReader {
     } catch (e) {
       throw new BodyError(`body read failed: ${String(e)}`);
     }
-    const out = new Uint8Array(buf, 0, off);
-    this.tap?.(out);
-    return out;
+    return new Uint8Array(buf, 0, off);
   }
 
   release() { (this.byob ?? this.def)?.releaseLock(); }

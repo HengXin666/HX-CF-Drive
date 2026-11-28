@@ -14,8 +14,9 @@ import { chunkSizeOf } from '../env';
 import { type NodeRow } from '../lib/tree';
 import { HttpError } from '../lib/util';
 import {
-  chunkCountOf, commitUpload, expectedChunkSize, initUpload, type InitInput, openTicket, putChunk, takeBytes, type Ticket,
+  chunkCountOf, commitUpload, expectedChunkSize, initUpload, type InitInput, openTicket, putChunk, type Ticket,
 } from './upload';
+import { BodyError, ByteReader, pumpBytes } from '../lib/bytes';
 
 /** 一次请求最多写几片 (≈ 57 MiB) */
 export const FETCH_CHUNKS = 3;
@@ -45,15 +46,34 @@ async function remote(u: URL, range?: string): Promise<Response> {
   return r;
 }
 
-/** 把 reader 里的 [from, to) 片依次写进 TG, 返回回执 */
-async function pump(env: Env, t: Ticket, reader: ReadableStreamDefaultReader<Uint8Array>, from: number, to: number): Promise<string[]> {
-  const carry = { buf: null as Uint8Array | null };
+/**
+ * 把 body 里的 [from, to) 片依次写进 TG, 返回回执。和 /upload 同一套 (#25):
+ * - 只写 1 片且 body 正好是这一片 (bodyLen 相符): 原生 pipeTo 直通 TG, JS 不碰字节;
+ * - 否则按 1 MiB 块读 (ByteReader + pumpBytes), JS 迭代次数 = 字节数 / 1 MiB, 和远程把数据切得多碎无关。
+ * 远程那一侧断开或比声明的短 (putChunk 回 400) 改成 502: 是远程的问题, 不是客户端请求错了。
+ */
+async function pump(env: Env, t: Ticket, body: ReadableStream<Uint8Array>, bodyLen: number, from: number, to: number): Promise<string[]> {
   const out: string[] = [];
-  for (let i = from; i < to; i++) {
-    const len = expectedChunkSize(t.z, t.k, i);
-    out.push(await putChunk(env, t, i, takeBytes(reader, carry, len), len));
+  let src: ByteReader | null = null;
+  try {
+    if (to - from === 1 && bodyLen === expectedChunkSize(t.z, t.k, from)) {
+      out.push(await putChunk(env, t, from, body, bodyLen));
+      return out;
+    }
+    src = new ByteReader(body);
+    for (let i = from; i < to; i++) {
+      const len = expectedChunkSize(t.z, t.k, i);
+      const r = src;
+      out.push(await putChunk(env, t, i, (w) => pumpBytes(r, len, w), len));
+    }
+    return out;
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 400) throw new HttpError(502, `remote: ${e.message}`);
+    throw e;
+  } finally {
+    // 只拉了前几片时剩下的不要了
+    await (src ? src.cancel() : body.cancel()).catch(() => {});
   }
-  return out;
 }
 
 export type FetchResult =
@@ -83,10 +103,8 @@ export async function fetchStart(env: Env, p: Principal, url: URL, inp: Omit<Ini
   const init = await initUpload(env, p, { ...inp, name, size, mime });
   if (init.done) { await body.cancel().catch(() => {}); return { done: true, node: init.node }; }
   const t = await openTicket(env, p, init.ticket);
-  const reader = body.getReader();
   const n = Math.min(count, FETCH_CHUNKS);
-  const receipts = await pump(env, t, reader, 0, n);
-  await reader.cancel().catch(() => {});
+  const receipts = await pump(env, t, body, size, 0, n);
   if (n === count) return { done: true, node: await commitUpload(env, t, receipts) };
   return { done: false, ticket: init.ticket, chunkSize: init.chunkSize, chunkCount: count, receipts, next: n };
 }
@@ -105,25 +123,22 @@ export async function fetchMore(env: Env, p: Principal, sealed: string, url: URL
     await r.body?.cancel().catch(() => {});
     throw new HttpError(502, 'remote ignored Range or changed size');
   }
-  const reader = r.body!.getReader();
-  const receipts = await pump(env, t, reader, from, to);
-  await reader.cancel().catch(() => {});
+  const receipts = await pump(env, t, r.body!, Number(r.headers.get('Content-Length') ?? -1), from, to);
   return { receipts, next: to < count ? to : null };
 }
 
-async function readCapped(s: ReadableStream<Uint8Array>, max: number): Promise<Uint8Array> {
-  const reader = s.getReader();
-  const parts: Uint8Array[] = [];
-  let n = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    n += value.length;
-    if (n > max) { await reader.cancel().catch(() => {}); throw new HttpError(413, `remote has no Content-Length; limited to ${max} bytes`); }
-    parts.push(value);
+/** 长度未知的远程内容读进内存, 最多 max 字节: 一次 readAtLeast 读满 (原生攒字节, 不逐包进 JS, #25) */
+export async function readCapped(s: ReadableStream<Uint8Array>, max: number): Promise<Uint8Array> {
+  const br = new ByteReader(s);
+  let buf: Uint8Array;
+  try {
+    buf = await br.read(max + 1);
+  } catch (e) {
+    await br.cancel();
+    if (e instanceof BodyError) throw new HttpError(502, 'remote body interrupted');
+    throw e;
   }
-  const out = new Uint8Array(n);
-  let o = 0;
-  for (const x of parts) { out.set(x, o); o += x.length; }
-  return out;
+  if (buf.length > max) { await br.cancel(); throw new HttpError(413, `remote has no Content-Length; limited to ${max} bytes`); }
+  br.release();
+  return buf;
 }

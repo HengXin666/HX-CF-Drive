@@ -42,8 +42,8 @@ export const GROUPS: Group[] = [
     id: 'upload', title: '上传',
     note: '≤ 19 MiB 用一次性上传; 更大的走分片。分片接口无服务端状态, 客户端保存 ticket 和回执即可断点续传。带 sha256 可秒传。',
     items: [
-      { method: 'POST', path: '/api/v1/upload?path=/picgo&rename=1', scope: 'write', desc: '一次性上传, multipart 字段 file (表单 ≤ 4 MiB 时可多个; 更大的表单只能一个文件且放在最后), 或原始 body + ?name=', resp: '{"url":"...","node":Node} 或 {"files":[...]}',
-        curl: 'curl -H "Authorization: Bearer $TOKEN" -F file=@a.png "$BASE/api/v1/upload?path=/picgo&rename=1"' },
+      { method: 'POST', path: '/api/v1/upload?path=/picgo&rename=1', scope: 'write', desc: '一次性上传: 原始 body + ?name= (推荐, Worker 不碰字节, 大小只受 CF 100 MB 请求体限制), 或 multipart 字段 file (可多个; 整个表单 ≤ 1 MiB, 更大的回 413, 请改用原始 body 或分片上传)', resp: '{"url":"...","node":Node} 或 {"files":[...]}',
+        curl: 'curl -H "Authorization: Bearer $TOKEN" --data-binary @a.png "$BASE/api/v1/upload?path=/picgo&name=a.png"' },
       { method: 'POST', path: '/api/v1/uploads', scope: 'write', desc: '分片上传 1/3: 初始化', body: '{"path":"/video","name":"a.mp4","size":52428800,"sha256":"<hex>","overwrite":false}',
         resp: '{"done":false,"ticket":"...","chunkSize":19922944,"chunkCount":3} 或 {"done":true,"node":Node}' },
       { method: 'PUT', path: '/api/v1/uploads/chunk?i=0&ticket=<ticket>', scope: 'write', desc: '分片上传 2/3: 第 i 片的原始字节, 可并发, 429/503 按 Retry-After 重试', resp: '{"receipt":"..."}',
@@ -70,7 +70,7 @@ export const GROUPS: Group[] = [
   },
   {
     id: 'mcp', title: 'MCP (AI Agent)',
-    note: 'Model Context Protocol 端点, Streamable HTTP 的无状态子集 (直接返回 JSON, 不开 SSE)。鉴权同 REST; 工具: list, stat, search, upload (≤ 10 MB), link, share, 进程内转给对应接口, scope 和额度不变。客户端配置见 docs/INTEGRATION.md 2.1 节。',
+    note: 'Model Context Protocol 端点, Streamable HTTP 的无状态子集 (直接返回 JSON, 不开 SSE)。鉴权同 REST; 工具: list, stat, search, upload (≤ 1 MiB), link, share, 进程内转给对应接口, scope 和额度不变。客户端配置见 docs/INTEGRATION.md 2.1 节。',
     items: [
       { method: 'POST', path: '/api/v1/mcp', scope: 'read', desc: 'JSON-RPC 2.0: initialize, tools/list, tools/call, ping; 通知回 202。工具需要的 scope 按对应接口 (upload 要 write)', body: '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"upload","arguments":{"dir":"/agent","name":"a.md","text":"# hi"}}}', resp: '{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"..."}],"structuredContent":{...}}}' },
     ],

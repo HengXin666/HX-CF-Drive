@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { openJson, sealJson, signLink, verifyLink } from '../src/lib/sign';
 import { splitPath, validName } from '../src/lib/util';
-import { chunkCountOf, expectedChunkSize, indexOf, MULTIPART_BUFFER_MAX, openMultipart, parseMultipart, takeBytes } from '../src/services/upload';
+import { chunkCountOf, expectedChunkSize, indexOf, MULTIPART_MAX, openMultipart, parseMultipart } from '../src/services/upload';
+import { readCapped } from '../src/services/fetchurl';
 import { multipartFrame, sliceStream } from '../src/drivers/tg';
 import { BLOCK, BodyError, ByteReader, pumpBytes } from '../src/lib/bytes';
 import { fitBudget } from '../src/services/serve';
@@ -127,16 +128,22 @@ describe('流切片 (#25)', () => {
     expect(a.buffer).toBe(buf.buffer);
     expect([...(await r.read(9))]).toEqual([3, 4, 5]);
   });
-  it('takeBytes 按固定大小切成子流, 不丢字节', async () => {
-    const reader = streamOf([7, 3, 11, 1]).getReader();
-    const carry = { buf: null as Uint8Array | null };
+  it('URL 远程上传按片切: 多片共用一个 ByteReader, 不丢字节', async () => {
+    const src = new ByteReader(streamOf([7, 3, 11, 1]));
     const out: number[][] = [];
     for (let i = 0; i < chunkCountOf(22, 5); i++) {
-      const sub = takeBytes(reader, carry, expectedChunkSize(22, 5, i));
-      out.push([...new Uint8Array(await new Response(sub).arrayBuffer())]);
+      const { ws, got } = sink();
+      const w = ws.getWriter();
+      await pumpBytes(src, expectedChunkSize(22, 5, i), w);
+      await w.close();
+      out.push([...got]);
     }
     expect(out.map((x) => x.length)).toEqual([5, 5, 5, 5, 2]);
     expect(out.flat()).toEqual([...Array(22).keys()]);
+  });
+  it('readCapped: 长度未知的远程内容读满为止, 超过上限 413', async () => {
+    expect([...(await readCapped(streamOf([4, 4, 2]), 10))]).toEqual([...Array(10).keys()]);
+    await expect(readCapped(streamOf([4, 4, 3]), 10)).rejects.toMatchObject({ status: 413 });
   });
   it('sliceStream 裁剪中间段', async () => {
     const out = streamOf([4, 4, 4]).pipeThrough(sliceStream(3, 6));
@@ -187,33 +194,26 @@ describe('multipart 不用 formData (#25)', () => {
     expect(new TextDecoder().decode(files[0].data)).toBe('hello\r\n--Xy');
     expect([...files[1].data]).toEqual([0, 13, 10, 45, 45]);
   });
-  it('大表单: 流式, 文件长度由 Content-Length 推出, 结尾核对通过', async () => {
-    const data = new Uint8Array(MULTIPART_BUFFER_MAX + 1000).map((_, i) => i * 7);
+  it('表单读进内存解析, 长度由 Content-Length 给', async () => {
+    const data = new Uint8Array(MULTIPART_MAX - 1000).map((_, i) => i * 7);
     const body = form('b0', [['note', '', 'x'], ['file', 'big.bin', data]]);
-    const f = await openMultipart(bytesStream(body), 'multipart/form-data; boundary=b0', body.length);
-    expect(f.files.length).toBe(1);
-    expect(f.files[0].size).toBe(data.length);
-    const got = await f.files[0].data.read(data.length);
+    const files = await openMultipart(bytesStream(body), 'multipart/form-data; boundary=b0', body.length);
+    expect(files.length).toBe(1);
+    expect(files[0].size).toBe(data.length);
+    const got = await files[0].data.read(data.length);
     expect(got.length).toBe(data.length);
     expect(got[data.length - 1]).toBe(data[data.length - 1]);
-    await f.finish();
   });
-  it('大表单: 文件后面还有字段 → 结尾对不上, 400', async () => {
-    const data = new Uint8Array(MULTIPART_BUFFER_MAX + 10);
-    const body = form('b1', [['file', 'big.bin', data], ['after', '', 'x']]);
-    const f = await openMultipart(bytesStream(body), 'multipart/form-data; boundary=b1', body.length);
-    const { ws } = sink();
-    await pumpBytes(f.files[0].data, f.files[0].size, ws.getWriter());
-    await expect(f.finish()).rejects.toMatchObject({ status: 400 });
+  it('表单超过 1 MiB: 413, 提示改用原始 body 或分片', async () => {
+    const body = form('b1', [['file', 'big.bin', new Uint8Array(MULTIPART_MAX)]]);
+    await expect(openMultipart(bytesStream(body), 'multipart/form-data; boundary=b1', body.length)).rejects.toMatchObject({ status: 413 });
+    // 没有 Content-Length (分块传输): 读到上限 + 1 字节就停
+    await expect(openMultipart(bytesStream(body), 'multipart/form-data; boundary=b1', NaN)).rejects.toMatchObject({ status: 413, message: expect.stringMatching(/raw body/) });
   });
-  it('大表单: 分隔线正好跨在两块之间也能查到', async () => {
-    const data = new Uint8Array(MULTIPART_BUFFER_MAX + 10);
-    data.set(te.encode('\r\n--b2'), BLOCK - 3);
-    const body = form('b2', [['file', 'big.bin', data]]);
-    const f = await openMultipart(bytesStream(body), 'multipart/form-data; boundary=b2', body.length);
-    const { ws } = sink();
-    await pumpBytes(f.files[0].data, f.files[0].size, ws.getWriter());
-    await expect(f.finish()).rejects.toMatchObject({ status: 400 });
+  it('没有 Content-Length 的小表单也能解析', async () => {
+    const body = form('b2', [['file', 'a.txt', 'hi']]);
+    const files = await openMultipart(bytesStream(body), 'multipart/form-data; boundary=b2', NaN);
+    expect(new TextDecoder().decode(await files[0].data.read(9))).toBe('hi');
   });
 });
 

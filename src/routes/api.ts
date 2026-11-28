@@ -15,7 +15,7 @@ import { checkUrl, fetchMore, fetchStart } from '../services/fetchurl';
 import { EXPORT_PAGE, exportPage, IMPORT_BATCH, importRows, TABLES } from '../services/backup';
 import { cachedStats, invalidateStats, liveUsage, putStats, STAT_KEYS, usageFromCounters } from '../services/stats';
 import { ensureParts, IMMUTABLE, loadBlob, serveNode } from '../services/serve';
-import { commitUpload, foldReceipts, initUpload, openMultipart, openTicket, openTicketBare, putChunk, uploadStream } from '../services/upload';
+import { commitUpload, foldReceipts, initUpload, MULTIPART_MAX, MULTIPART_TOO_LARGE, openMultipart, openTicket, openTicketBare, putChunk, uploadStream } from '../services/upload';
 import { type BatchReq, runBatch } from '../services/batch';
 import { type Category, CATEGORIES, categorySql } from '../lib/category';
 import { trash } from './trash';
@@ -397,7 +397,7 @@ api.post('/uploads/commit', requireScope('write'), async (c) => {
 
 /**
  * 一次性上传 (≤ 100MB, 图床/PicGo/ShareX 用)
- * - multipart/form-data: 字段 file (可多个字段名为 file), 可选 path
+ * - multipart/form-data: 字段 file (可多个字段名为 file), 可选 path; 整个表单 ≤ 1 MiB, 更大的回 413 (#25)
  * - 其他 Content-Type: 原始 body, 必须带 ?name= 和 Content-Length
  */
 api.post('/upload', requireScope('write'), async (c) => {
@@ -406,25 +406,18 @@ api.post('/upload', requireScope('write'), async (c) => {
   const ct = c.req.header('Content-Type') ?? '';
   const overwrite = c.req.query('overwrite') === '1';
   const expiresAt = ttlAt(c.req.query('expiresIn'));
+  const len = Number(c.req.header('Content-Length'));
+  const multipart = ct.startsWith('multipart/form-data');
+  // 表单 > 1 MiB 直接 413, 先于建目录, 不读请求体 (#25, 见 openMultipart)
+  if (multipart && len > MULTIPART_MAX) throw new HttpError(413, MULTIPART_TOO_LARGE);
   const parent = await mkdirp(c.env, p.rootId, path);
   const results = [];
-  const len = Number(c.req.header('Content-Length'));
-  if (ct.startsWith('multipart/form-data') && c.req.raw.body && Number.isFinite(len)) {
-    // 不用 formData(): 它在 Worker 里缓冲并解析整个表单, CPU 随文件大小涨 (#25), 见 openMultipart
-    const form = await openMultipart(c.req.raw.body, ct, len);
-    for (const f of form.files) {
+  if (multipart) {
+    // 不用 formData(): 它在 Worker 里缓冲并解析整个表单, CPU 随文件大小涨 (#25)
+    const files = c.req.raw.body ? await openMultipart(c.req.raw.body, ct, len) : [];
+    for (const f of files) {
       const name = c.req.query('rename') === '1' ? renameRandom(f.name): f.name;
-      const node = await uploadStream(c.env, p, { parentId: parent.id, parent, name, size: f.size, mime: f.type || undefined, overwrite, expiresAt }, f.data, form.finish);
-      results.push({ node: publicNode(node), url: await linkFor(c, node) });
-    }
-  } else if (ct.startsWith('multipart/form-data')) {
-    // 没有 Content-Length (分块传输) 的表单很少见, 只能整体解析
-    const form = await c.req.formData();
-    for (const [, v] of form.entries()) {
-      if (typeof v === 'string') continue;
-      const f = v as File;
-      const name = c.req.query('rename') === '1' ? renameRandom(f.name): f.name;
-      const node = await uploadStream(c.env, p, { parentId: parent.id, parent, name, size: f.size, mime: f.type || undefined, overwrite, expiresAt }, f.stream());
+      const node = await uploadStream(c.env, p, { parentId: parent.id, parent, name, size: f.size, mime: f.type || undefined, overwrite, expiresAt }, f.data);
       results.push({ node: publicNode(node), url: await linkFor(c, node) });
     }
   } else {

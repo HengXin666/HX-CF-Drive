@@ -6,8 +6,11 @@
 export type Call = (method: string, path: string, body?: unknown, raw?: { data: Uint8Array; mime: string }) => Promise<{ status: number; body: unknown }>;
 
 export const MCP_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
-/** 通过 MCP 上传的单个文件上限: 内容在 JSON 里 (base64 解码要花 Worker CPU), 大文件请走 REST 分片上传 */
-export const MCP_UPLOAD_MAX = 10 * 1024 * 1024;
+/**
+ * 通过 MCP 上传的单个文件上限: 内容在 JSON 里, JSON.parse 和 base64 解码都要花 Worker CPU,
+ * 10 MiB 远超 Free 计划每请求 10 ms (#25); 和 multipart 一样限 1 MiB, 大文件请走 REST 原始 body 或分片上传
+ */
+export const MCP_UPLOAD_MAX = 1024 * 1024;
 
 interface Tool {
   name: string;
@@ -25,8 +28,16 @@ const q = (o: Record<string, string | number | undefined>) => {
 };
 const target = { id: { type: 'string', description: '节点 id (和 path 二选一)' }, path: { type: 'string', description: '路径, 相对令牌根目录, 如 /photos/a.png' } };
 
+/** base64 解码: 优先用运行时原生实现 (Uint8Array.fromBase64 / nodejs_compat 的 Buffer), 没有时 (浏览器演示) 逐字节 */
 function b64decode(s: string): Uint8Array {
-  const bin = atob(s.replace(/\s+/g, ''));
+  const g = globalThis as unknown as {
+    Uint8Array: { fromBase64?: (s: string) => Uint8Array };
+    Buffer?: { from(s: string, enc: string): Uint8Array };
+  };
+  const clean = /\s/.test(s) ? s.replace(/\s+/g, '') : s;
+  if (g.Uint8Array.fromBase64) return g.Uint8Array.fromBase64(clean);
+  if (g.Buffer) return g.Buffer.from(clean, 'base64');
+  const bin = atob(clean);
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
@@ -61,7 +72,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'upload',
-    description: `上传一个文件 (需要 write), 目录不存在会自动创建, 返回节点和永久直链。text 和 base64 二选一; 单个文件 ≤ ${MCP_UPLOAD_MAX / 1024 / 1024} MB, 更大的请用 REST 分片上传。`,
+    description: `上传一个文件 (需要 write), 目录不存在会自动创建, 返回节点和永久直链。text 和 base64 二选一; 单个文件 ≤ ${MCP_UPLOAD_MAX / 1024 / 1024} MiB, 更大的请用 REST 原始 body 上传 (POST /api/v1/upload?name=) 或分片上传。`,
     inputSchema: {
       type: 'object',
       properties: {

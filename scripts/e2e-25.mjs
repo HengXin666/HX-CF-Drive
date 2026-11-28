@@ -1,6 +1,8 @@
-// #25 端到端: multipart 不用 formData 之后的行为。BASE=http://127.0.0.1:8795 node scripts/e2e-25.mjs
+// #25 端到端: multipart 不用 formData (表单 ≤ 1 MiB) + URL 远程上传按块读。BASE=http://127.0.0.1:8795 node scripts/e2e-25.mjs
 // 本地配合 wrangler dev + scripts/mock-tg.mjs; 也可以对生产跑 (BASE=... ADMIN=... UA=...), 结束时删除测试目录
+// URL 远程上传需要 Worker 能访问到本脚本起的 HTTP 服务 (REMOTE=http://127.0.0.1:8796, 默认本地); 对生产跑时设 REMOTE=0 跳过
 import crypto from 'node:crypto';
+import http from 'node:http';
 
 const BASE = process.env.BASE ?? 'http://127.0.0.1:8795';
 const H = { Authorization: `Bearer ${process.env.ADMIN ?? 'test-admin'}`, 'User-Agent': process.env.UA ?? 'hx-cf-drive-ci/1' };
@@ -29,19 +31,50 @@ let r = await form([['note', 'x'], ['file', a, 'a.bin'], ['file', b, 'b.bin']]);
 ok(r.status === 200 && r.body.files?.length === 2, `小表单多个文件 (${r.status})`);
 ok(sha(await content(r.body.files[0].node.id)) === sha(a) && sha(await content(r.body.files[1].node.id)) === sha(b), '小表单内容一致');
 
-const big = rnd(5 * MB + 123);
+// 表单 > 1 MiB: 413, 提示改用原始 body / 分片, 不建目录不提交
+const big = rnd(MB + 123);
 r = await form([['note', 'x'], ['file', big, 'big.bin']]);
-ok(r.status === 200 && r.body.data?.node?.size === big.length, `大表单单文件流式 (${r.status})`);
-ok(sha(await content(r.body.data.node.id)) === sha(big), '大表单内容一致');
-
-r = await form([['file', big, 'bad.bin'], ['after', 'x']]);
-ok(r.status === 400, `大表单文件后还有字段 400 (${r.status} ${r.body.error})`);
-ok((await stat(`${P}/bad.bin`)) === 404, '不合规的大表单没有提交');
+ok(r.status === 413 && /raw body/.test(r.body.error ?? ''), `大表单 413 (${r.status} ${r.body.error})`);
+ok((await stat(`${P}/big.bin`)) === 404, '大表单没有提交');
 
 const raw = rnd(5 * MB + 7);
 const rr = await fetch(`${BASE}/api/v1/upload?path=${encodeURIComponent(P)}&name=raw.bin`, { method: 'POST', headers: { ...H, 'Content-Type': 'application/octet-stream' }, body: raw });
 const rj = await rr.json();
 ok(rr.status === 200 && sha(await content(rj.data.node.id)) === sha(raw), '原始 body 5 MiB 内容一致');
+
+// URL 远程上传 (fetchurl): 1 片原生直通 / 长度未知读进内存 / 3 片按块读 / Range 续拉 1 片
+const REMOTE = process.env.REMOTE ?? 'http://127.0.0.1:8796';
+if (REMOTE !== '0') {
+  const blobs = { a: rnd(2 * MB + 5), c: rnd(60 * MB + 11) };
+  const srv = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    const buf = blobs[u.pathname.slice(1, 2)];
+    if (!buf) { res.writeHead(404); return res.end(); }
+    if (u.pathname.endsWith('/chunked')) { res.writeHead(200, { 'Content-Type': 'application/octet-stream' }); for (let o = 0; o < buf.length; o += 7777) res.write(buf.subarray(o, o + 7777)); return res.end(); }
+    const m = /bytes=(\d+)-(\d+)/.exec(req.headers.range ?? '');
+    if (m) {
+      const s = Number(m[1]), e = Math.min(Number(m[2]), buf.length - 1);
+      res.writeHead(206, { 'Content-Length': e - s + 1, 'Content-Range': `bytes ${s}-${e}/${buf.length}`, 'Accept-Ranges': 'bytes' });
+      return res.end(buf.subarray(s, e + 1));
+    }
+    res.writeHead(200, { 'Content-Length': buf.length, 'Accept-Ranges': 'bytes', 'Content-Type': 'application/octet-stream' });
+    res.end(buf);
+  });
+  const port = Number(new URL(REMOTE).port);
+  await new Promise((ok_) => srv.listen(port, '127.0.0.1', ok_));
+  const jf = async (path, body) => { const r = await fetch(BASE + path, { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); return { status: r.status, body: await r.json().catch(() => ({})) }; };
+  let f = await jf('/api/v1/fs/fetch', { url: `${REMOTE}/a.bin`, path: P, name: 'url-a.bin' });
+  ok(f.status === 200 && f.body.done && sha(await content(f.body.node.id)) === sha(blobs.a), `URL 上传 1 片 (原生直通) 内容一致 (${f.status} ${f.body.error ?? ''})`);
+  f = await jf('/api/v1/fs/fetch', { url: `${REMOTE}/a/chunked`, path: P, name: 'url-a-chunked.bin' });
+  ok(f.status === 200 && f.body.done && sha(await content(f.body.node.id)) === sha(blobs.a), `URL 上传无 Content-Length 内容一致 (${f.status} ${f.body.error ?? ''})`);
+  f = await jf('/api/v1/fs/fetch', { url: `${REMOTE}/c.bin`, path: P, name: 'url-c.bin' });
+  ok(f.status === 200 && f.body.done === false && f.body.receipts?.length === 3 && f.body.next === 3, `URL 上传大文件先写 3 片 (${f.status} ${f.body.error ?? ''})`);
+  const more = await jf('/api/v1/uploads/fetch', { ticket: f.body.ticket, url: `${REMOTE}/c.bin`, from: f.body.next });
+  ok(more.status === 200 && more.body.next === null && more.body.receipts.length === 1, `Range 续拉最后 1 片 (${more.status} ${more.body.error ?? ''})`);
+  const cm = await jf('/api/v1/uploads/commit', { ticket: f.body.ticket, receipts: [...f.body.receipts, ...more.body.receipts] });
+  ok(cm.status === 200 && sha(await content(cm.body.node.id)) === sha(blobs.c), 'URL 上传 4 片内容一致');
+  srv.close();
+}
 
 const root = await (await fetch(`${BASE}/api/v1/fs/stat?path=${encodeURIComponent(P)}`, { headers: H })).json();
 await fetch(`${BASE}/api/v1/fs/delete`, { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ id: root.node.id }) });
