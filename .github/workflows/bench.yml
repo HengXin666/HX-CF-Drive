@@ -1,35 +1,72 @@
-# 线上实测的统计部分: 先在自己机器跑 scripts/bench.mjs 得到各阶段的整分钟,
-# 再把 phases 传进来, 这里用 CF 令牌从 GraphQL 取每分钟的 CPU / 子请求 / D1 行数
-# 令牌需要额外的 "账户 / 账户分析 / 读取" 权限才能取到 Workers CPU
+# 线上实测 (见 docs/BENCHMARK.md)。两种用法:
+# 1. 不填 client (推荐): 在 Actions 机器上直接跑 scripts/bench.mjs + scripts/bench-page.mjs, 机器上没有代理;
+#    请求带 UA hx-cf-drive-ci/1 (和部署冒烟一致, 需要的话在 CF WAF 里对它放行人机验证)
+# 2. 填 client: 先在自己机器跑 bench.mjs, 把输出的 JSON (base64) 传进来, 这里只取 CF 统计
+# 两种都会用 CF 令牌从 GraphQL 取每分钟的 CPU / 子请求 / D1 行数 (令牌需要 "账户分析 读取")
 name: Bench
 
 on:
   workflow_dispatch:
     inputs:
       client:
-        description: 'bench.mjs 输出的 JSON (base64)'
-        required: true
+        description: '本地 bench.mjs 输出的 JSON (base64); 留空则在 Actions 上直接跑'
+        required: false
+        default: ''
+      base:
+        description: '被测地址; 留空用 vars.PUBLIC_URL'
+        required: false
+        default: ''
+      page_runs:
+        description: '页面加载测几轮 (每轮 = 首次 + 重复)'
+        required: false
+        default: '5'
 
 jobs:
-  stats:
+  bench:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
           node-version: 22
+      - run: npm ci --ignore-scripts
+      - name: 在 Actions 上跑接口实测
+        if: inputs.client == ''
+        env:
+          BASE: ${{ inputs.base || vars.PUBLIC_URL }}
+          ADMIN: ${{ secrets.ADMIN_TOKEN }}
+          RUNNER: github-actions
+        run: |
+          [ -n "$BASE" ] || { echo "::error::缺少 base 或 vars.PUBLIC_URL"; exit 1; }
+          env | grep -i _proxy || echo "无代理环境变量"
+          node scripts/bench.mjs > bench-client.json
+      - name: 页面加载实测 (Playwright)
+        if: inputs.client == ''
+        env:
+          BASE: ${{ inputs.base || vars.PUBLIC_URL }}
+          ADMIN: ${{ secrets.ADMIN_TOKEN }}
+          RUNNER: github-actions
+          CHROME: /usr/bin/google-chrome
+        run: |
+          npm i --no-save playwright-core@1
+          node scripts/bench-page.mjs "${{ inputs.page_runs }}" > bench-page.json
+      - name: 使用传入的本地结果
+        if: inputs.client != ''
+        env:
+          CLIENT: ${{ inputs.client }}
+        run: echo "$CLIENT" | base64 -d > bench-client.json
       - name: 取 CF 统计
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           D1_NAME: ${{ vars.D1_NAME || 'hx-cf-drive' }}
-          CLIENT: ${{ inputs.client }}
         run: |
-          echo "$CLIENT" | base64 -d > bench-client.json
-          npm ci --ignore-scripts
           export D1_ID=$(npx wrangler d1 list --json | jq -r --arg n "$D1_NAME" '.[] | select(.name==$n) | .uuid')
+          # GraphQL 的分钟数据有几分钟延迟
+          sleep 180
           node scripts/cfstats.mjs bench-client.json > bench.json
+          [ -f bench-page.json ] && jq -s '.[0] + {page: .[1]}' bench.json bench-page.json > bench-all.json && mv bench-all.json bench.json
           cat bench.json
       - uses: actions/upload-artifact@v4
         with:
