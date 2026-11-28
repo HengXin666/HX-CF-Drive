@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { PatternRouter } from 'hono/router/pattern-router';
 import { cors } from 'hono/cors';
 import type { AppEnv, Env } from './env';
 import { HttpError } from './lib/util';
@@ -10,7 +11,10 @@ import { runMaintenance } from './services/maintenance';
 import { setTgApiBase } from './drivers/tg';
 import { meterDb, meterHeader, type Meter } from './lib/d1meter';
 
-const app = new Hono<AppEnv>();
+// PatternRouter: 每条路由一个小正则, 不在第一个请求时把全部路由编译成一个大正则 (默认 SmartRouter 会)。
+// Workers 的请求会落到很多新 isolate 上, 每个都要付这次编译: 本机量得冷启动首个请求 CPU 约 8 ms → 2.5 ms (#25)。
+// LinearRouter 同样快, 但本地 e2e-22 全量跑到 URL 远程上传大文件时 workerd 卡死, 不用
+const app = new Hono<AppEnv>({ router: new PatternRouter() });
 
 app.onError((err, c) => {
   if (err instanceof HttpError) {
