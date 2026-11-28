@@ -1,5 +1,6 @@
 // 多令牌隔离与内容安全端到端测试 (v0.3.1): BASE=http://127.0.0.1:8787 ADMIN=test-admin node scripts/e2e-security.mjs
 // 本地配合 scripts/mock-tg.mjs; 每条对应评审里的一个问题, 修复前全部失败
+// 管理员/根令牌写的路径都带 RUN, 同一个库可以反复跑 (以前固定的 /private 第二次跑 409, 后面全挂)
 const BASE = process.env.BASE ?? 'http://127.0.0.1:8787';
 const A = { Authorization: `Bearer ${process.env.ADMIN ?? 'test-admin'}` };
 const j = async (method, path, body, h = A) => {
@@ -21,7 +22,7 @@ const raw = async (h, path, name, body, ct) => {
   return r.json();
 };
 // 1. 管理员私有文件 + 分享
-const priv = await raw(A, '/private', 'secret.txt', 'TOP SECRET', 'text/plain');
+const priv = await raw(A, `/private-${RUN}`, 'secret.txt', 'TOP SECRET', 'text/plain');
 ok([403, 404].includes((await j('GET', `/api/v1/fs/manifest?id=${priv.data.node.id}`, null, H(aioa))).s), '分片清单只限自己的子树');
 const sh = await j('POST', '/api/v1/shares', { id: priv.data.node.id });
 // 受限令牌列出全部分享
@@ -55,7 +56,7 @@ const root = await mk('rootw', ['read', 'write'], undefined);
 const realContent = Buffer.from(`legit-installer-${RUN}`.padEnd(40, '.'));
 const sha = (await import('node:crypto')).createHash('sha256').update(realContent).digest('hex');
 const evil = Buffer.alloc(realContent.length, 0x45); // 同长度
-const init = await j('POST', '/api/v1/uploads', { path: '/x', name: 'evil.bin', size: evil.length, sha256: sha }, H(root));
+const init = await j('POST', '/api/v1/uploads', { path: `/x-${RUN}`, name: 'evil.bin', size: evil.length, sha256: sha }, H(root));
 const rc = await (await fetch(`${BASE}/api/v1/uploads/chunk?i=0&ticket=${encodeURIComponent(init.b.ticket)}`, { method: 'PUT', headers: H(root), body: evil })).json();
 await j('POST', '/api/v1/uploads/commit', { ticket: init.b.ticket, receipts: [rc.receipt] }, H(root));
 const victim = await j('POST', '/api/v1/uploads', { path: `/admin-${RUN}`, name: 'legit.bin', size: realContent.length, sha256: sha });
