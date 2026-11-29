@@ -7,6 +7,7 @@
  */
 import type { Env } from '../env';
 import { BodyError } from '../lib/bytes';
+import { lengthStream, rtFetch, rtUuid, warming } from '../lib/rt';
 import { HttpError, now } from '../lib/util';
 
 let API = 'https://api.telegram.org';
@@ -50,7 +51,7 @@ export async function tgCall<T>(token: string, method: string, body?: Record<str
     init.body = JSON.stringify(body);
     init.headers = { 'Content-Type': 'application/json' };
   }
-  return parseTg<T>(await fetch(`${API}/bot${token}/${method}`, init), method);
+  return parseTg<T>(await rtFetch(`${API}/bot${token}/${method}`, init), method);
 }
 
 // ---------- Bot 池 ----------
@@ -65,6 +66,8 @@ export function invalidateBotCache() { botCache = null; }
 export async function allBots(env: Env): Promise<BotRow[]> {
   if (botCache && now() - botCache.at < 300_000) return botCache.bots;
   const r = await env.DB.prepare('SELECT id, token, username, status FROM bots').all<BotRow>();
+  // 预热用的假 Bot 不能留在缓存里 (见 lib/rt.ts)
+  if (warming()) return r.results;
   botCache = { at: now(), bots: r.results };
   return r.results;
 }
@@ -129,6 +132,7 @@ export function invalidateChannelCache() { chanCache = null; }
 export async function activeChannels(env: Env): Promise<string[]> {
   if (chanCache && now() - chanCache.at < 300_000) return chanCache.ids;
   const r = await env.DB.prepare("SELECT id FROM channels WHERE status = 'active' ORDER BY created_at").all<{ id: string }>();
+  if (warming()) return r.results.map((x) => x.id);
   chanCache = { at: now(), ids: r.results.map((x) => x.id) };
   return chanCache.ids;
 }
@@ -170,7 +174,7 @@ export type ChunkBody = ReadableStream<Uint8Array> | ((w: WritableStreamDefaultW
  * 请求体那一侧先出错 (客户端断开, 比声明的短) 时抛 BodyError, 调用方据此回 400 而不是冷却 Bot (#25)
  */
 export async function sendChunkStream(bot: BotRow, channelId: string, body: ChunkBody, size: number, filename: string) {
-  const boundary = `hxd${crypto.randomUUID().replace(/-/g, '')}`;
+  const boundary = `hxd${rtUuid().replace(/-/g, '')}`;
   const { head, tail } = multipartFrame(boundary, {
     chat_id: channelId,
     disable_notification: 'true',
@@ -178,8 +182,7 @@ export async function sendChunkStream(bot: BotRow, channelId: string, body: Chun
     disable_content_type_detection: 'true',
   }, filename);
   const total = head.length + size + tail.length;
-  const FLS = (globalThis as { FixedLengthStream?: new (n: number) => TransformStream<Uint8Array, Uint8Array> }).FixedLengthStream;
-  const { readable, writable } = FLS ? new FLS(total) : new TransformStream<Uint8Array, Uint8Array>();
+  const { stream: { readable, writable }, native } = lengthStream(total);
   // 谁先失败: 请求体那一侧 (body) 还是 TG 那一侧 (tg)
   const st: { first: 'body' | 'tg' | null; bodyErr: unknown } = { first: null, bodyErr: null };
   const pump = (async () => {
@@ -203,9 +206,9 @@ export async function sendChunkStream(bot: BotRow, channelId: string, body: Chun
   })();
   let res: Response;
   try {
-    res = await fetch(`${API}/bot${bot.token}/sendDocument`, {
+    res = await rtFetch(`${API}/bot${bot.token}/sendDocument`, {
       method: 'POST',
-      headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}`, ...(FLS ? {} : { 'Content-Length': String(total) }) },
+      headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}`, ...(native ? {} : { 'Content-Length': String(total) }) },
       body: readable,
       // node 测试环境需要 duplex
       ...({ duplex: 'half' } as object),
@@ -287,7 +290,7 @@ export function storePath(origin: string, botId: string, fileId: string, path: s
 export async function fetchChunkRange(bot: BotRow, fileId: string, from: number, to: number, fullSize: number, onFresh?: (path: string) => void): Promise<ReadableStream<Uint8Array>> {
   const path = await filePath(bot, fileId, onFresh);
   const whole = from === 0 && to === fullSize - 1;
-  const res = await fetch(`${API}/file/bot${bot.token}/${path}`, whole ? {} : { headers: { Range: `bytes=${from}-${to}` } });
+  const res = await rtFetch(`${API}/file/bot${bot.token}/${path}`, whole ? {} : { headers: { Range: `bytes=${from}-${to}` } });
   if (res.status === 401 || res.status === 403) throw new TgFatal(`file fetch ${res.status}`);
   if (!res.ok || !res.body) {
     console.error('telegram file fetch', res.status);

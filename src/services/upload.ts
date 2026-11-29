@@ -13,6 +13,7 @@ import {
 } from '../drivers/tg';
 import { tokenAlive } from '../lib/auth';
 import { BodyError, bodyHttpError, ByteReader, pumpBytes } from '../lib/bytes';
+import { WarmStop } from '../lib/rt';
 import { openJson, sealJson } from '../lib/sign';
 import { assertAccess, childByName, getNode, type NodeRow, trashNode } from '../lib/tree';
 import { cleanMime, HttpError, newId, now, validName } from '../lib/util';
@@ -57,8 +58,8 @@ export type InitResult =
   | { done: true; node: NodeRow }
   | { done: false; ticket: string; chunkSize: number; chunkCount: number };
 
-const TICKET = 'up';
-const RECEIPT = 'rc';
+export const TICKET = 'up';
+export const RECEIPT = 'rc';
 const FOLD = 'fd';
 
 export function chunkCountOf(size: number, chunkSize: number): number {
@@ -71,6 +72,15 @@ export function expectedChunkSize(size: number, chunkSize: number, idx: number):
 }
 
 export async function initUpload(env: Env, p: Principal, inp: InitInput): Promise<InitResult> {
+  const r = await prepareUpload(env, p, inp);
+  if (r.done) return r;
+  return { done: false, ticket: await sealJson(env.SIGNING_KEY, TICKET, r.t), chunkSize: r.t.k, chunkCount: r.chunkCount };
+}
+
+/** 进程内一次性上传用: 不签票据 (同一个请求里签了马上又验, 白花 HMAC + JSON + base64, 冷 isolate 上每样都要首次编译, #25) */
+type Prepared = { done: true; node: NodeRow } | { done: false; t: Ticket; chunkCount: number };
+
+async function prepareUpload(env: Env, p: Principal, inp: InitInput): Promise<Prepared> {
   if (!validName(inp.name)) throw new HttpError(400, 'invalid name');
   if (!Number.isInteger(inp.size) || inp.size < 0) throw new HttpError(400, 'invalid size');
   const parent = inp.parent ?? (await getNode(env, inp.parentId));
@@ -108,7 +118,7 @@ export async function initUpload(env: Env, p: Principal, inp: InitInput): Promis
     id: blobId, k: chunkSize, c: pickChannel(channels, blobId), x: Math.floor(now() / 1000) + 24 * 3600,
     ...(inp.expiresAt ? { e: inp.expiresAt } : {}),
   };
-  return { done: false, ticket: await sealJson(env.SIGNING_KEY, TICKET, t), chunkSize, chunkCount: chunkCountOf(inp.size, chunkSize) };
+  return { done: false, t, chunkCount: chunkCountOf(inp.size, chunkSize) };
 }
 
 /**
@@ -177,6 +187,11 @@ export async function openTicketBare(env: Env, sealed: string): Promise<Ticket> 
  * 单 Bot 部署上一个慢链路客户端断线就让所有上传 429 半分钟 (#25)
  */
 export async function putChunk(env: Env, t: Ticket, idx: number, body: ChunkBody, len: number): Promise<string> {
+  return sealJson(env.SIGNING_KEY, RECEIPT, await sendChunk(env, t, idx, body, len));
+}
+
+/** 发一片, 返回未签名的回执 (进程内直接用, 对外由 putChunk 签名) */
+async function sendChunk(env: Env, t: Ticket, idx: number, body: ChunkBody, len: number): Promise<Receipt> {
   const count = chunkCountOf(t.z, t.k);
   if (!Number.isInteger(idx) || idx < 0 || idx >= count) throw new HttpError(400, 'chunk index out of range');
   const want = expectedChunkSize(t.z, t.k, idx);
@@ -186,9 +201,9 @@ export async function putChunk(env: Env, t: Ticket, idx: number, body: ChunkBody
   const bot = pickBot(bots, `${t.id}:${idx}`);
   try {
     const r = await sendChunkStream(bot, t.c, body, want, `${t.id}.${String(idx).padStart(5, '0')}.bin`);
-    const rc: Receipt = { id: t.id, i: idx, c: t.c, m: r.messageId, b: bot.id, f: r.fileId, s: want };
-    return sealJson(env.SIGNING_KEY, RECEIPT, rc);
+    return { id: t.id, i: idx, c: t.c, m: r.messageId, b: bot.id, f: r.fileId, s: want };
   } catch (e) {
+    if (e instanceof WarmStop) throw e;
     if (e instanceof BodyError) throw bodyHttpError(e);
     if (e instanceof TgRateLimit) {
       coolDown(bot.id, Math.ceil(e.retryAfterSec * 1200));
@@ -263,15 +278,29 @@ export async function commitUpload(env: Env, t: Ticket, receipts: string[], fold
     if (!missing.length) texts[g] = JSON.stringify(l.slice(0, size));
   }
   if (missing.length) throw new HttpError(400, `missing chunks: ${missing.join(',')}`);
+  return writeCommit(env, t, texts as string[]);
+}
 
+/** 进程内一次性上传: 回执是自己刚拿到的, 不用验签, 按顺序直接拼清单 */
+function commitRefs(env: Env, t: Ticket, rcs: Receipt[]): Promise<NodeRow> {
+  const texts: string[] = [];
+  for (let g = 0; g * PART_SIZE < rcs.length; g++) {
+    texts.push(JSON.stringify(rcs.slice(g * PART_SIZE, (g + 1) * PART_SIZE).map((r) => ({ c: r.c, m: r.m, b: r.b, f: r.f, s: r.s }))));
+  }
+  return writeCommit(env, t, texts);
+}
+
+/** 写入 blob (+ 分段) + node。texts[g] 是第 g 段的清单 JSON 文本 */
+async function writeCommit(env: Env, t: Ticket, texts: string[]): Promise<NodeRow> {
+  const parts = texts.length;
   const existing = await childByName(env, t.p, t.n);
   if (existing && (existing.kind === 'dir' || !t.o)) throw new HttpError(409, 'target exists');
   if (existing) await trashNode(env, existing.id);
 
   // ≤ 1 段: 清单一行, 和以前一样; 多段: blobs.manifest 只存段数, 每段一行进 blob_parts
-  const manifest = parts === 1 ? (texts[0] as string) : JSON.stringify({ parts });
+  const manifest = parts === 1 ? texts[0] : JSON.stringify({ parts });
   const partStmts = parts === 1 ? [] : texts.map((txt, g) =>
-    env.DB.prepare('INSERT INTO blob_parts (blob_id, idx, refs) VALUES (?, ?, ?)').bind(t.id, g, txt as string));
+    env.DB.prepare('INSERT INTO blob_parts (blob_id, idx, refs) VALUES (?, ?, ?)').bind(t.id, g, txt));
   const id = newId();
   const ts = now();
   const nodeStmt = env.DB.prepare(
@@ -312,25 +341,26 @@ async function linkNode(env: Env, parentId: string, name: string, size: number, 
 export async function uploadStream(
   env: Env, p: Principal, inp: InitInput, stream: ReadableStream<Uint8Array> | ByteReader,
 ): Promise<NodeRow> {
-  const init = await initUpload(env, p, inp);
+  const init = await prepareUpload(env, p, inp);
   if (init.done) {
     if (stream instanceof ByteReader) stream.release();
     else await stream.cancel().catch(() => {});
     return init.node;
   }
-  const t = await openTicket(env, p, init.ticket);
-  const receipts: string[] = [];
+  // 票据和回执都留在进程内, 不签名也不验签 (#25)
+  const t = init.t;
+  const receipts: Receipt[] = [];
   if (init.chunkCount === 1 && !(stream instanceof ByteReader)) {
-    receipts.push(await putChunk(env, t, 0, stream, t.z));
+    receipts.push(await sendChunk(env, t, 0, stream, t.z));
   } else {
     const src = stream instanceof ByteReader ? stream : new ByteReader(stream);
     for (let i = 0; i < init.chunkCount; i++) {
       const len = expectedChunkSize(t.z, t.k, i);
-      receipts.push(await putChunk(env, t, i, (w) => pumpBytes(src, len, w), len));
+      receipts.push(await sendChunk(env, t, i, (w) => pumpBytes(src, len, w), len));
     }
     if (!(stream instanceof ByteReader)) src.release();
   }
-  return commitUpload(env, t, receipts);
+  return commitRefs(env, t, receipts);
 }
 
 // ---------- multipart/form-data, 不用 formData() (#25) ----------

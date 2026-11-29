@@ -3,9 +3,11 @@
  * 鉴权和 REST 一样 (Authorization: Bearer <令牌>, 可带 X-Drive-Scope); 工具调用在进程内转给 REST 路由, 不发子请求, 额度与直接调接口相同。
  */
 import { Hono } from 'hono';
+import { PatternRouter } from 'hono/router/pattern-router';
 import type { AppEnv } from '../env';
 import { requireScope, SCOPE_HEADER } from '../lib/auth';
 import { type Call, handleMcp } from '../lib/mcpcore';
+import { warming } from '../lib/rt';
 import { HttpError } from '../lib/util';
 import { api } from './api';
 
@@ -15,11 +17,11 @@ export const mcp = new Hono<AppEnv>();
 let inner: Hono<AppEnv> | null = null;
 function innerApp(): Hono<AppEnv> {
   if (inner) return inner;
-  inner = new Hono<AppEnv>();
+  inner = new Hono<AppEnv>({ router: new PatternRouter() });
   inner.onError((e, c) => {
     if (e instanceof HttpError) return c.json({ error: e.message }, e.status as 400);
     if (e instanceof SyntaxError) return c.json({ error: 'invalid json body' }, 400);
-    console.error('mcp tool', e);
+    if (!warming()) console.error('mcp tool', e);
     return c.json({ error: 'internal error' }, 500);
   });
   inner.route('/api/v1', api);

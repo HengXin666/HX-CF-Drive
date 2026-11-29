@@ -9,6 +9,7 @@ import { num } from '../env';
 import { allBots, type BotRow, cachedPath, fetchChunkRange, markDead, primePath, rebindFileId, storePath, TgFatal, usableBots } from '../drivers/tg';
 import { mapToChunks, parseRange, type ByteRange } from '../lib/range';
 import type { NodeRow } from '../lib/tree';
+import { lengthStream } from '../lib/rt';
 import { HttpError, now } from '../lib/util';
 import { type ChunkRef, PART_SIZE } from './upload';
 
@@ -198,8 +199,7 @@ async function tgStream(
   env: Env, blob: BlobInfo, r: ByteRange, bots: BotRow[], waitUntil?: (p: Promise<unknown>) => void, onFirstPath?: (path: string) => void,
 ): Promise<ReadableStream<Uint8Array>> {
   const slices = mapToChunks(r, blob.chunkSize);
-  const FLS = (globalThis as { FixedLengthStream?: new (n: number) => TransformStream<Uint8Array, Uint8Array> }).FixedLengthStream;
-  const { readable, writable } = FLS ? new FLS(r.end - r.start + 1) : new TransformStream<Uint8Array, Uint8Array>();
+  const { readable, writable } = lengthStream(r.end - r.start + 1).stream;
   // 预取下一片: 当前片在往外送时, 下一片的 getFile 与连接已经建好, 片与片之间不再串行等一个 TG 往返。
   // 同时最多 2 个 TG 连接 (Workers 允许 6 个), 子请求总数不变
   const open = (i: number) => {

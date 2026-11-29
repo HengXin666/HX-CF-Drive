@@ -1,8 +1,10 @@
+import { rtRandom, rtSha256 } from './rt';
+
 const B62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 
 /** 随机 base62 id */
 export function newId(len = 16): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(len));
+  const bytes = rtRandom(len);
   let s = '';
   for (const b of bytes) s += B62[b % 62];
   return s;
@@ -18,7 +20,7 @@ export function b64url(buf: ArrayBuffer | Uint8Array): string {
 }
 
 export async function sha256Hex(text: string): Promise<string> {
-  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  const d = await rtSha256(new TextEncoder().encode(text));
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 

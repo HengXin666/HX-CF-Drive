@@ -10,6 +10,8 @@ import { pub } from './routes/public';
 import { runMaintenance } from './services/maintenance';
 import { setTgApiBase } from './drivers/tg';
 import { meterDb, meterHeader, type Meter } from './lib/d1meter';
+import { warmup } from './services/warmup';
+import { warming } from './lib/rt';
 
 // PatternRouter: 每条路由一个小正则, 不在第一个请求时把全部路由编译成一个大正则 (默认 SmartRouter 会)。
 // Workers 的请求会落到很多新 isolate 上, 每个都要付这次编译: 本机量得冷启动首个请求 CPU 约 8 ms → 2.5 ms (#25)。
@@ -22,6 +24,8 @@ app.onError((err, c) => {
   }
   // 请求体不是合法 JSON (c.req.json 抛 SyntaxError)
   if (err instanceof SyntaxError) return c.json({ error: 'invalid json body' }, 400);
+  // 启动预热 (services/warmup.ts) 里的失败是预期的 (全局作用域不许建带 body 的响应等), 不打日志
+  if (warming()) throw err;
   // 详细错误只进日志, 客户端只拿到请求 ID, 不暴露 SQL, 上游返回等内部信息
   const requestId = c.req.header('cf-ray') ?? crypto.randomUUID();
   console.error(`[${requestId}] ${c.req.method} ${new URL(c.req.url).pathname}`, err);
@@ -48,6 +52,11 @@ app.route('/', pub);
 
 // 其余路径交给静态前端
 app.all('*', (c) => c.env.ASSETS.fetch(c.req.raw));
+
+// 启动预热: 模块加载时用假数据把热路径跑一遍, 新 isolate 的第一个请求不再付首次执行的 CPU (#25, 见 services/warmup.ts)。
+// 不等它: 全局作用域里卡住的部分 (如流要等事件循环) 只是少热一段
+const g = globalThis as { __HXD_NO_WARMUP__?: boolean; __HXD_WARMUP__?: Promise<unknown> };
+if (!g.__HXD_NO_WARMUP__) g.__HXD_WARMUP__ = warmup(app).catch(() => []);
 
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext) {
