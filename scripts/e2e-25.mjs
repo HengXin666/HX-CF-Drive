@@ -42,7 +42,7 @@ const rr = await fetch(`${BASE}/api/v1/upload?path=${encodeURIComponent(P)}&name
 const rj = await rr.json();
 ok(rr.status === 200 && sha(await content(rj.data.node.id)) === sha(raw), '原始 body 5 MiB 内容一致');
 
-// URL 远程上传 (fetchurl): 1 片原生直通 / 长度未知读进内存 / 3 片按块读 / Range 续拉 1 片
+// URL 远程上传 (fetchurl): 1 片原生直通 / 长度未知读进内存 / 大文件每次 Range 拉 1 片直通
 const REMOTE = process.env.REMOTE ?? 'http://127.0.0.1:8796';
 if (REMOTE !== '0') {
   const blobs = { a: rnd(2 * MB + 5), c: rnd(60 * MB + 11) };
@@ -68,10 +68,16 @@ if (REMOTE !== '0') {
   f = await jf('/api/v1/fs/fetch', { url: `${REMOTE}/a/chunked`, path: P, name: 'url-a-chunked.bin' });
   ok(f.status === 200 && f.body.done && sha(await content(f.body.node.id)) === sha(blobs.a), `URL 上传无 Content-Length 内容一致 (${f.status} ${f.body.error ?? ''})`);
   f = await jf('/api/v1/fs/fetch', { url: `${REMOTE}/c.bin`, path: P, name: 'url-c.bin' });
-  ok(f.status === 200 && f.body.done === false && f.body.receipts?.length === 3 && f.body.next === 3, `URL 上传大文件先写 3 片 (${f.status} ${f.body.error ?? ''})`);
-  const more = await jf('/api/v1/uploads/fetch', { ticket: f.body.ticket, url: `${REMOTE}/c.bin`, from: f.body.next });
-  ok(more.status === 200 && more.body.next === null && more.body.receipts.length === 1, `Range 续拉最后 1 片 (${more.status} ${more.body.error ?? ''})`);
-  const cm = await jf('/api/v1/uploads/commit', { ticket: f.body.ticket, receipts: [...f.body.receipts, ...more.body.receipts] });
+  ok(f.status === 200 && f.body.done === false && f.body.receipts?.length === 1 && f.body.next === 1, `URL 上传大文件先用 Range 写第 1 片 (${f.status} ${f.body.error ?? ''})`);
+  const all = [...f.body.receipts];
+  let next = f.body.next, rounds = 0;
+  while (next !== null && rounds++ < 10) {
+    const more = await jf('/api/v1/uploads/fetch', { ticket: f.body.ticket, url: `${REMOTE}/c.bin`, from: next });
+    if (more.status !== 200 || more.body.receipts.length !== 1) { ok(false, `Range 续拉 ${next} (${more.status} ${more.body.error ?? ''})`); }
+    all.push(...more.body.receipts); next = more.body.next;
+  }
+  ok(next === null && all.length === 4, 'Range 每次续拉 1 片, 共 4 片');
+  const cm = await jf('/api/v1/uploads/commit', { ticket: f.body.ticket, receipts: all });
   ok(cm.status === 200 && sha(await content(cm.body.node.id)) === sha(blobs.c), 'URL 上传 4 片内容一致');
   srv.close();
 }

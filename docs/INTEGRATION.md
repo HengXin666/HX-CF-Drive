@@ -38,7 +38,7 @@ curl -X POST -H "Authorization: Bearer $ADMIN" -H "Content-Type: application/jso
 | POST | `/api/v1/fs/link` `{id, expiresIn}` | 签名直链, expiresIn 秒, 0 为永久 |
 | POST | `/api/v1/fs/batch` `{op, ids \| items, toPath, overwrite}` | 批量 move / copy / delete / restore / rename, 一个 D1 batch; 失败项在 `failed` |
 | POST | `/api/v1/fs/links` `{ids, expiresIn}` | 批量签直链 (≤ 200 个), 无效 id 进 `missing` |
-| POST | `/api/v1/fs/fetch` `{url, path或parentId, name, overwrite, expiresIn}` | URL 远程上传: Worker 拉远程内容流式写进 TG。≤ 3 片 (≈ 57 MiB) 一次完成, 返回 `{done:true, node, url}`; 更大的返回 `{done:false, ticket, receipts, next, chunkCount}`, 接着用 `POST /api/v1/uploads/fetch {ticket, url, from: next}` 续拉 (远程须支持 Range), 拿到 `next: null` 后把全部回执交给 `/uploads/commit`。远程非 2xx 返回 502, 没有 Content-Length 时限 1 片 |
+| POST | `/api/v1/fs/fetch` `{url, path或parentId, name, overwrite, expiresIn}` | URL 远程上传: Worker 拉远程内容原样直通写进 TG (字节不进 JS)。≤ 1 片 (19 MiB) 一次完成, 返回 `{done:true, node, url}`; 更大的先用 Range 写第 1 片, 返回 `{done:false, ticket, receipts, next, chunkCount}`, 接着用 `POST /api/v1/uploads/fetch {ticket, url, from: next}` 一片片续拉 (远程须支持 Range, 每次 1 片), 拿到 `next: null` 后把全部回执交给 `/uploads/commit`。远程非 2xx 返回 502, 没有 Content-Length 时限 1 片 |
 | GET | `/api/v1/fs/stars` | 收藏列表 (每个令牌各自收藏, 最新在前, 带 `path` / `starredAt`, 已删除的不列) |
 | POST | `/api/v1/fs/star` `{id或path, on}` | 加星 / 取消 (`on: false`); read scope 即可 |
 | POST | `/api/v1/fs/expire` `{id或path, expiresIn}` | 文件到期自动删除 (TTL): expiresIn 秒 (60 ~ 10 年), `null` 取消; 到期后访问返回 410, 定时维护移进回收站 (目录连同内容)。上传接口 (`/upload?expiresIn=`, `/uploads` 的 `expiresIn`, MCP `upload`) 也能直接带 |

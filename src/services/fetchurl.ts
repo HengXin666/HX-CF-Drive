@@ -2,11 +2,12 @@
  * URL 远程上传 (#22 P2-9): Worker 去 fetch 远程地址, 按分片大小流式切开写进 TG, 内容不落地、不缓冲。
  *
  * 有界设计 (CF 免费计划: 每请求 50 个子请求, CPU 10 ms):
- * - 一次请求最多写 FETCH_CHUNKS 片 (1 次远程 fetch + 每片 1 次 sendDocument)。
- * - 文件更大时第一次请求返回 { done: false, ticket, receipts, next }, 客户端用 POST /uploads/fetch
- *   带 Range 继续拉后面的分片, 最后照常 /uploads/commit。和普通分片上传一样无服务端状态, 中断后从 next 接着来。
- * - 远程不支持 Range 时只能一次拉完, 超过 FETCH_CHUNKS 片返回 413。
- * - 没有 Content-Length 的响应 (chunked) 先读进内存, 最多 1 片 (19 MiB)。
+ * - 一次请求只写 1 片, 而且远程的响应体正好是这一片, 原生 pipeTo 直通 TG, 字节不进 JS (#25 review:
+ *   以前一次写 3 片要在 JS 里按块切, 约 1.2 ms/MB, 57 MiB 约 70 ms)。
+ * - 文件超过 1 片时第一次请求丢掉整文件的响应, 改用 Range 只拉第 1 片, 返回 { done: false, ticket, receipts, next };
+ *   客户端用 POST /uploads/fetch 带 Range 一片片续拉, 最后照常 /uploads/commit。无服务端状态, 中断后从 next 接着来。
+ * - 远程不支持 Range 时只能一次拉完, 超过 1 片返回 413。
+ * - 没有 Content-Length 的响应 (chunked) 先读进内存, 最多 1 片 (19 MiB), 这种要在 JS 里过一遍字节。
  * D1: 和普通上传相同 (init 只读, commit 约 4 行写), 续传的请求 D1 零读写。
  */
 import type { Env, Principal } from '../env';
@@ -18,8 +19,8 @@ import {
 } from './upload';
 import { BodyError, ByteReader, pumpBytes } from '../lib/bytes';
 
-/** 一次请求最多写几片 (≈ 57 MiB) */
-export const FETCH_CHUNKS = 3;
+/** 一次请求写几片: 1 片时远程响应体原样直通 TG (见文件头) */
+export const FETCH_CHUNKS = 1;
 const UA = 'HX-CF-Drive/0.4 (+https://github.com/HengXin666/HX-CF-Drive)';
 
 export function checkUrl(raw: unknown): URL {
@@ -103,10 +104,14 @@ export async function fetchStart(env: Env, p: Principal, url: URL, inp: Omit<Ini
   const init = await initUpload(env, p, { ...inp, name, size, mime });
   if (init.done) { await body.cancel().catch(() => {}); return { done: true, node: init.node }; }
   const t = await openTicket(env, p, init.ticket);
-  const n = Math.min(count, FETCH_CHUNKS);
-  const receipts = await pump(env, t, body, size, 0, n);
-  if (n === count) return { done: true, node: await commitUpload(env, t, receipts) };
-  return { done: false, ticket: init.ticket, chunkSize: init.chunkSize, chunkCount: count, receipts, next: n };
+  if (count <= FETCH_CHUNKS) {
+    const receipts = await pump(env, t, body, size, 0, count);
+    return { done: true, node: await commitUpload(env, t, receipts) };
+  }
+  // 超过 1 片: 整文件的响应不要了, 用 Range 只拉第 1 片, 响应体正好一片, 原生直通 (多 1 个子请求, 省下几十 ms CPU)
+  await body.cancel().catch(() => {});
+  const first = await fetchMore(env, p, init.ticket, url, 0);
+  return { done: false, ticket: init.ticket, chunkSize: init.chunkSize, chunkCount: count, receipts: first.receipts, next: first.next ?? count };
 }
 
 /** 续传: 用 Range 拉 [from, from + FETCH_CHUNKS) 片 */

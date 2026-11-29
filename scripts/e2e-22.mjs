@@ -332,7 +332,7 @@ if (sect('fetch')) {
   ok((await (await fetch(r.body.url)).text()) === 'hello url', '内容一致');
   ok((await j('POST', '/api/v1/fs/fetch', { url: 'ftp://x/y', path: D })).status === 400, '非 http(s) 400');
   ok((await j('POST', '/api/v1/fs/fetch', { url: link + 'x', path: D, name: 'bad.txt' })).status === 502, '远程非 2xx 返回 502');
-  // 大文件 (4 片 > 一次 3 片): 先分片传一个 4 片的源文件, 再 URL 上传, 走 /uploads/fetch 续拉
+  // 大文件 (4 片 > 一次 1 片): 先分片传一个 4 片的源文件, 再 URL 上传, 走 /uploads/fetch 一片片续拉
   const K = 19922944, size = K * 3 + 12345;
   const buf = new Uint8Array(size); for (let i = 0; i < size; i += 4096) buf[i] = (i / 4096) & 255;
   const init = (await j('POST', '/api/v1/uploads', { path: `${D}/src`, name: 'big.bin', size })).body;
@@ -340,11 +340,16 @@ if (sect('fetch')) {
   for (let i = 0; i < init.chunkCount; i++) rcs.push((await (await fetch(`${BASE}/api/v1/uploads/chunk?i=${i}&ticket=${encodeURIComponent(init.ticket)}`, { method: 'PUT', headers: H, body: buf.subarray(i * K, Math.min(size, (i + 1) * K)) })).json()).receipt);
   const big = (await j('POST', '/api/v1/uploads/commit', { ticket: init.ticket, receipts: rcs })).body.node;
   const bigUrl = (await j('POST', '/api/v1/fs/link', { id: big.id })).body.url;
-  r = await j('POST', '/api/v1/fs/fetch', { url: bigUrl, path: D, name: 'copy.bin' }, {}, 'fs/fetch 大文件第 1 段 (3 片)');
-  ok(r.status === 200 && r.body.done === false && r.body.receipts.length === 3 && r.body.next === 3 && r.body.chunkCount === 4, `大文件先写 3 片并返回票据 (${JSON.stringify({ s: r.status, n: r.body.next, e: r.body.error })})`);
-  const m = await j('POST', '/api/v1/uploads/fetch', { ticket: r.body.ticket, url: bigUrl, from: r.body.next }, {}, 'uploads/fetch 续拉 1 片');
-  ok(m.status === 200 && m.body.receipts.length === 1 && m.body.next === null, '续拉剩下的 1 片');
-  const cm = await j('POST', '/api/v1/uploads/commit', { ticket: r.body.ticket, receipts: [...r.body.receipts, ...m.body.receipts] });
+  r = await j('POST', '/api/v1/fs/fetch', { url: bigUrl, path: D, name: 'copy.bin' }, {}, 'fs/fetch 大文件第 1 片 (Range 直通)');
+  ok(r.status === 200 && r.body.done === false && r.body.receipts.length === 1 && r.body.next === 1 && r.body.chunkCount === 4, `大文件先用 Range 写第 1 片并返回票据 (${JSON.stringify({ s: r.status, n: r.body.next, e: r.body.error })})`);
+  const all = [...r.body.receipts];
+  let next = r.body.next;
+  while (next !== null && all.length < 10) {
+    const m = await j('POST', '/api/v1/uploads/fetch', { ticket: r.body.ticket, url: bigUrl, from: next }, {}, 'uploads/fetch 续拉 1 片');
+    ok(m.status === 200 && m.body.receipts.length === 1, `续拉第 ${next} 片`);
+    all.push(...m.body.receipts); next = m.body.next;
+  }
+  const cm = await j('POST', '/api/v1/uploads/commit', { ticket: r.body.ticket, receipts: all });
   ok(cm.status === 200 && cm.body.node.size === size, 'commit 后大小一致');
   const got = new Uint8Array(await (await fetch(cm.body.url)).arrayBuffer());
   ok(got.length === size && got.every((v, i) => v === buf[i]), '大文件内容逐字节一致');

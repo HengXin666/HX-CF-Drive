@@ -328,7 +328,7 @@ api.post('/fs/expire', requireScope('write'), async (c) => {
 
 /**
  * URL 远程上传 (#22): { url, path | parentId, name?, overwrite?, expiresIn? }。Worker 拉远程内容流式写 TG。
- * 一次最多 FETCH_CHUNKS 片; 更大的返回 { done:false, ticket, receipts, next }, 客户端用 /uploads/fetch 续拉, 再 /uploads/commit。
+ * 一次 1 片 (FETCH_CHUNKS, 远程响应体原样直通 TG); 更大的返回 { done:false, ticket, receipts, next }, 客户端用 /uploads/fetch 续拉, 再 /uploads/commit。
  */
 api.post('/fs/fetch', requireScope('write'), async (c) => {
   const b = await c.req.json<{ url: string; parentId?: string; path?: string; name?: string; overwrite?: boolean; expiresIn?: number }>();

@@ -73,7 +73,7 @@ export const fs = {
   /** 设置 / 取消到期时间 (#22): expiresIn 秒, null 取消 */
   expire: (id: string, expiresIn: number | null) => api<{ node: Node }>('POST', '/fs/expire', { id, expiresIn }),
   /**
-   * URL 远程上传 (#22): 服务端拉远程内容写进 TG。一次最多 3 片, 更大的用 /uploads/fetch 续拉 (远程要支持 Range), 最后 commit。
+   * URL 远程上传 (#22): 服务端拉远程内容写进 TG。一次 1 片 (原样直通), 更大的用 /uploads/fetch 一片片续拉 (远程要支持 Range), 最后 commit。
    * 限 256 片 (≈ 4.7 GB) 以内; 每段失败重试 3 次 (429 按 Retry-After 等)
    */
   fetchUrl: async (url: string, path: string, o: { name?: string; expiresIn?: number } = {}, onProgress?: (done: number, total: number) => void) => {
