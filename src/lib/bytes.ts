@@ -7,7 +7,7 @@
  */
 import { HttpError } from './util';
 
-export const BLOCK = 1 << 20;
+export const BLOCK = 4 << 20;
 
 /** 请求体 (客户端那一侧) 读失败或比声明的短: 是客户端的问题, 不能算到 Bot 头上 */
 export class BodyError extends Error {}
