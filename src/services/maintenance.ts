@@ -10,7 +10,7 @@
  * 没有活干时只有几次空查询, D1 读写接近零。
  */
 import type { Env } from '../env';
-import { allBots, invalidateBotCache, seedBotsFromEnv, tgCall } from '../drivers/tg';
+import { allBots, invalidateBotCache, sealPlainTokens, seedBotsFromEnv, tgCall } from '../drivers/tg';
 import { purgeAll } from './purge';
 import { snapshotUsage } from './stats';
 import { sweepOrphans } from './sweep';
@@ -20,6 +20,8 @@ const TG_BUDGET = 40;
 export async function runMaintenance(env: Env, opts: { sweep?: boolean } = {}): Promise<Record<string, number>> {
   let budget = TG_BUDGET;
   const seeded = await seedBotsFromEnv(env);
+  // 旧的明文 token 加密存放 (一次性; 之后是一次空查询)
+  const sealed = await sealPlainTokens(env);
 
   // 1. dead Bot 探活 (token 被撤销的会一直失败, 最多试 3 个)
   let revived = 0;
@@ -50,5 +52,5 @@ export async function runMaintenance(env: Env, opts: { sweep?: boolean } = {}): 
 
   // 5. 用量快照: 循环调用 (?sweep=0) 时不重复算
   if (opts.sweep !== false) await snapshotUsage(env);
-  return { seeded, revived, expired, ...r, ...s };
+  return { seeded, sealed, revived, expired, ...r, ...s };
 }

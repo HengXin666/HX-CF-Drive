@@ -2,7 +2,7 @@
 import { Hono, type Context } from 'hono';
 import type { AppEnv, Env } from '../env';
 import { chunkSizeOf, num, publicOrigin } from '../env';
-import { activeChannels, allBots, invalidateBotCache, invalidateChannelCache, tgCall } from '../drivers/tg';
+import { activeChannels, allBots, type BotRow, decodeBots, invalidateBotCache, invalidateChannelCache, sealToken, tgCall } from '../drivers/tg';
 import { forgetToken, requireScope } from '../lib/auth';
 import { signLink } from '../lib/sign';
 import {
@@ -591,7 +591,7 @@ api.post('/admin/bots', requireScope('admin'), async (c) => {
   const { token } = await c.req.json<{ token: string }>();
   const me = await tgCall<{ id: number; username: string; is_bot: boolean }>(token, 'getMe');
   await c.env.DB.prepare('INSERT OR REPLACE INTO bots (id, token, username, status, created_at) VALUES (?, ?, ?, ?, ?)')
-    .bind(String(me.id), token, me.username, 'active', now())
+    .bind(String(me.id), await sealToken(c.env, token), me.username, 'active', now())
     .run();
   invalidateBotCache();
   invalidateStats();
@@ -661,7 +661,8 @@ api.get('/admin/topology', requireScope('admin'), async (c) => {
     ).all<Usage>();
     topoCache = { at: now(), usage: r.results.map((u) => ({ c: String(u.c), b: String(u.b), n: u.n, bytes: u.bytes ?? 0 })) };
   }
-  const botRows = bots.results as { id: string; token: string; username: string | null; status: string }[];
+  // token 在 D1 里是加密的 (drivers/tg.ts sealToken); 只有 ?check=1 要用 token 时才解密
+  const botRows = c.req.query('check') === '1' ? await decodeBots(c.env, bots.results as BotRow[]) : (bots.results as BotRow[]);
   const chanRows = channels.results as { id: string; title: string | null; status: string }[];
   const perms: Record<string, string> = {};
   if (c.req.query('check') === '1') {

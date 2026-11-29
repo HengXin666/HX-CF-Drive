@@ -62,14 +62,78 @@ const cooldown = new Map<string, number>();
 
 export function invalidateBotCache() { botCache = null; }
 
+// ---------- Bot token 加密存放 (review #25) ----------
+// D1 里的 token 用 AES-GCM 加密 (密钥由 SIGNING_KEY 经 HKDF 派生), 导出 / 备份 / D1 泄露时拿不到能用的 token。
+// 格式 enc1:<base64url(12 字节 iv + 密文)>; 没有前缀的是旧的明文, 维护任务会把它们加密 (sealPlainTokens)。
+// SIGNING_KEY 换了就解不开: 这时按 Bot id 退回用 BOT_TOKENS 里的 token, 都没有就当失效的 Bot
+const ENC = 'enc1:';
+let tokenKey: { secret: string; key: Promise<CryptoKey> } | null = null;
+
+function keyFor(secret: string): Promise<CryptoKey> {
+  if (tokenKey?.secret !== secret) {
+    const te = new TextEncoder();
+    tokenKey = {
+      secret,
+      key: crypto.subtle.importKey('raw', te.encode(secret), 'HKDF', false, ['deriveKey']).then((base) => crypto.subtle.deriveKey(
+        { name: 'HKDF', hash: 'SHA-256', salt: te.encode('hx-cf-drive'), info: te.encode('bot-token-v1') },
+        base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'],
+      )),
+    };
+  }
+  return tokenKey.key;
+}
+
+const toB64u = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const fromB64u = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), (c) => c.charCodeAt(0));
+
+/** 加密一个 token 存进 D1; 没有 SIGNING_KEY (测试) 时原样 */
+export async function sealToken(env: Env, token: string): Promise<string> {
+  if (!env.SIGNING_KEY || token.startsWith(ENC)) return token;
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await keyFor(env.SIGNING_KEY), new TextEncoder().encode(token)));
+  const out = new Uint8Array(12 + ct.length);
+  out.set(iv); out.set(ct, 12);
+  return ENC + toB64u(out);
+}
+
+/** D1 里存的 token → 能用的 token; 解不开时退回 BOT_TOKENS 里同 id 的, 都没有返回 null */
+export async function openToken(env: Env, stored: string, id: string): Promise<string | null> {
+  if (!stored.startsWith(ENC)) return stored;
+  try {
+    const raw = fromB64u(stored.slice(ENC.length));
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.subarray(0, 12) }, await keyFor(env.SIGNING_KEY), raw.subarray(12));
+    return new TextDecoder().decode(pt);
+  } catch {
+    return (env.BOT_TOKENS ?? '').split(',').map((s) => s.trim()).find((t) => t.split(':')[0] === id) ?? null;
+  }
+}
+
+/** 查出来的行解密 token; 解不开的当失效的 Bot (token 置空, 不会被选来发送) */
+export async function decodeBots(env: Env, rows: BotRow[]): Promise<BotRow[]> {
+  return Promise.all(rows.map(async (b) => {
+    const token = await openToken(env, b.token, b.id);
+    return token === null ? { ...b, token: '', status: 'dead' as const } : token === b.token ? b : { ...b, token };
+  }));
+}
+
+/** 把还是明文的 token 加密 (维护时调用; 全部加密过后只有一次空查询) */
+export async function sealPlainTokens(env: Env): Promise<number> {
+  if (!env.SIGNING_KEY) return 0;
+  const rows = (await env.DB.prepare("SELECT id, token FROM bots WHERE token NOT LIKE 'enc1:%'").all<{ id: string; token: string }>()).results;
+  for (const r of rows) await env.DB.prepare('UPDATE bots SET token = ? WHERE id = ?').bind(await sealToken(env, r.token), r.id).run();
+  if (rows.length) invalidateBotCache();
+  return rows.length;
+}
+
 /** 所有 Bot (含失效的, 下载时也可能需要)。isolate 内缓存 5 分钟 */
 export async function allBots(env: Env): Promise<BotRow[]> {
   if (botCache && now() - botCache.at < 300_000) return botCache.bots;
   const r = await env.DB.prepare('SELECT id, token, username, status FROM bots').all<BotRow>();
+  const bots = await decodeBots(env, r.results);
   // 预热用的假 Bot 不能留在缓存里 (见 lib/rt.ts)
-  if (warming()) return r.results;
-  botCache = { at: now(), bots: r.results };
-  return r.results;
+  if (warming()) return bots;
+  botCache = { at: now(), bots };
+  return bots;
 }
 
 export async function usableBots(env: Env): Promise<BotRow[]> {
@@ -100,7 +164,7 @@ export async function seedBotsFromEnv(env: Env): Promise<number> {
   for (const token of list) {
     const id = token.split(':')[0];
     if (known.has(id)) continue;
-    await env.DB.prepare('INSERT OR IGNORE INTO bots (id, token, created_at) VALUES (?, ?, ?)').bind(id, token, now()).run();
+    await env.DB.prepare('INSERT OR IGNORE INTO bots (id, token, created_at) VALUES (?, ?, ?)').bind(id, await sealToken(env, token), now()).run();
     added++;
   }
   if (added) invalidateBotCache();
