@@ -116,3 +116,14 @@ describe("大文件的分片轮转到多个频道 (#25)", () => {
     expect(chunkChannel(["a"], "a", 7)).toBe("a");
   });
 });
+
+describe("一次性上传原始 body 限一片 (#25)", () => {
+  it("超过 CHUNK_SIZE 回 413, 不建目录不读 body", async () => {
+    const { DB, batches } = fakeDb();
+    const env = { DB, SIGNING_KEY: "k", ADMIN_TOKEN: "adm", CHUNK_SIZE: "10" };
+    const r = await app().request("/api/v1/upload?name=a.bin&path=/x/y", { method: "POST", body: "x".repeat(11), headers: { authorization: "Bearer adm", "content-type": "application/octet-stream", "content-length": "11" } }, env);
+    expect(r.status).toBe(413);
+    expect(((await r.json()) as { error: string }).error).toMatch(/chunked upload/);
+    expect(batches.length).toBe(0);
+  });
+});

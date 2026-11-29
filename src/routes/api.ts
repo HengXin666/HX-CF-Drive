@@ -1,7 +1,7 @@
 /** REST API v1。所有接口需要 Authorization: Bearer <token> */
 import { Hono, type Context } from 'hono';
 import type { AppEnv, Env } from '../env';
-import { num, publicOrigin } from '../env';
+import { chunkSizeOf, num, publicOrigin } from '../env';
 import { activeChannels, allBots, invalidateBotCache, invalidateChannelCache, tgCall } from '../drivers/tg';
 import { forgetToken, requireScope } from '../lib/auth';
 import { signLink } from '../lib/sign';
@@ -396,7 +396,7 @@ api.post('/uploads/commit', requireScope('write'), async (c) => {
 });
 
 /**
- * 一次性上传 (≤ 100MB, 图床/PicGo/ShareX 用)
+ * 一次性上传 (图床/PicGo/ShareX 用, 原始 body ≤ 一片 19 MiB)
  * - multipart/form-data: 字段 file (可多个字段名为 file), 可选 path; 整个表单 ≤ 1 MiB, 更大的回 413 (#25)
  * - 其他 Content-Type: 原始 body, 必须带 ?name= 和 Content-Length
  */
@@ -410,6 +410,9 @@ api.post('/upload', requireScope('write'), async (c) => {
   const multipart = ct.startsWith('multipart/form-data');
   // 表单 > 1 MiB 直接 413, 先于建目录, 不读请求体 (#25, 见 openMultipart)
   if (multipart && len > MULTIPART_MAX) throw new HttpError(413, MULTIPART_TOO_LARGE);
+  // 原始 body 超过一片要在 Worker 里按片切字节, 线上约 1.2 ms/MB (95 MB 112 ms), 远超 Free 计划每请求 10 ms (#25);
+  // 一片以内原生直通 TG, CPU 和大小无关。更大的走分片接口, 同样先于建目录、不读请求体
+  if (!multipart && len > chunkSizeOf(c.env)) throw new HttpError(413, rawTooLarge(chunkSizeOf(c.env)));
   const parent = await mkdirp(c.env, p.rootId, path);
   const results = [];
   if (multipart) {
@@ -430,6 +433,8 @@ api.post('/upload', requireScope('write'), async (c) => {
   // 兼容 PicGo 自定义 Web 图床插件: 取 data.url / url
   return c.json({ success: true, url: results[0].url, data: results[0], files: results });
 });
+
+const rawTooLarge = (max: number) => `raw upload is limited to ${max} bytes (one chunk); use chunked upload for larger files: POST /api/v1/uploads, PUT /api/v1/uploads/chunk, POST /api/v1/uploads/commit`;
 
 function renameRandom(name: string): string {
   const dot = name.lastIndexOf('.');
