@@ -20,6 +20,16 @@ on:
         description: '页面加载测几轮 (每轮 = 首次 + 重复)'
         required: false
         default: '5'
+      big:
+        description: '加跑大文件实测 (scripts/bench-big.mjs: 100 MiB 并发上传 / 并行下载, 约 10 分钟)'
+        type: boolean
+        required: false
+        default: false
+      only_big:
+        description: '只跑大文件实测 (跳过常规阶段和页面)'
+        type: boolean
+        required: false
+        default: false
 
 jobs:
   bench:
@@ -32,7 +42,7 @@ jobs:
           node-version: 22
       - run: npm ci --ignore-scripts
       - name: 在 Actions 上跑接口实测
-        if: inputs.client == ''
+        if: inputs.client == '' && !inputs.only_big
         env:
           BASE: ${{ inputs.base || vars.PUBLIC_URL }}
           ADMIN: ${{ secrets.ADMIN_TOKEN }}
@@ -44,7 +54,7 @@ jobs:
           env | grep -i _proxy || echo "无代理环境变量"
           node scripts/bench.mjs > bench-client.json
       - name: 页面加载实测 (Playwright)
-        if: inputs.client == ''
+        if: inputs.client == '' && !inputs.only_big
         # 页面实测失败 (如机房 IP 被质询) 不影响接口数据上传
         continue-on-error: true
         env:
@@ -55,6 +65,16 @@ jobs:
         run: |
           npm i --no-save playwright-core@1
           node scripts/bench-page.mjs "${{ inputs.page_runs }}" > bench-page.json
+      - name: 大文件实测
+        if: inputs.client == '' && (inputs.big || inputs.only_big)
+        env:
+          BASE: ${{ inputs.base || vars.PUBLIC_URL }}
+          ADMIN: ${{ secrets.ADMIN_TOKEN }}
+          RUNNER: github-actions
+        run: |
+          node scripts/bench-big.mjs > bench-big-client.json
+          # 只跑大文件时, 让后面取 CF 统计的步骤以它为主
+          [ -s bench-client.json ] || cp bench-big-client.json bench-client.json
       - name: 使用传入的本地结果
         if: inputs.client != ''
         env:
@@ -70,6 +90,10 @@ jobs:
           # GraphQL 的分钟数据有几分钟延迟
           sleep 180
           node scripts/cfstats.mjs bench-client.json > bench.json
+          if [ -s bench-big-client.json ] && ! cmp -s bench-big-client.json bench-client.json; then
+            node scripts/cfstats.mjs bench-big-client.json > bench-big.json
+            jq -s '.[0] + {big: .[1]}' bench.json bench-big.json > bench-all.json && mv bench-all.json bench.json
+          fi
           [ -s bench-page.json ] && jq -s '.[0] + {page: .[1]}' bench.json bench-page.json > bench-all.json && mv bench-all.json bench.json
           cat bench.json
       - uses: actions/upload-artifact@v4

@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 
 const bench = JSON.parse(readFileSync(process.argv[2], 'utf8'));
 const first = bench.phases[0].minute;
-const last = new Date(Date.parse(bench.phases.at(-1).minute) + 120000).toISOString();
+const lastMin = bench.phases.flatMap((p) => p.minutes ?? [p.minute]).filter(Boolean).sort().at(-1);
+const last = new Date(Date.parse(lastMin) + 120000).toISOString();
 
 async function gql(query, variables) {
   const r = await fetch('https://api.cloudflare.com/client/v4/graphql', {
@@ -30,6 +31,16 @@ const byMin = (arr) => Object.fromEntries((arr ?? []).map((x) => [x.dimensions.d
 const wm = byMin(w.workersInvocationsAdaptive);
 const dm = byMin(d.d1AnalyticsAdaptiveGroups);
 for (const p of bench.phases) {
+  // 跨多分钟的阶段 (bench-big.mjs): 请求数相加, CPU 分位取各分钟里最大的 (分位数没法精确合并, 取最坏)
+  if (p.minutes?.length > 1) {
+    const xs = p.minutes.map((m) => wm[m]).filter(Boolean);
+    const ys = p.minutes.map((m) => dm[m]).filter(Boolean);
+    const sum = (a, f) => a.reduce((s, v) => s + f(v), 0);
+    const max = (a, f) => Math.max(...a.map(f));
+    if (xs.length) Object.assign(p, { cf_requests: sum(xs, (v) => v.sum.requests), subrequests: sum(xs, (v) => v.sum.subrequests), errors: sum(xs, (v) => v.sum.errors), cpu_p50: max(xs, (v) => v.quantiles.cpuTimeP50), cpu_p90: max(xs, (v) => v.quantiles.cpuTimeP90), cpu_p99: max(xs, (v) => v.quantiles.cpuTimeP99), wall_p50: max(xs, (v) => v.quantiles.wallTimeP50) });
+    if (ys.length) Object.assign(p, { d1_read_q: sum(ys, (v) => v.sum.readQueries), d1_write_q: sum(ys, (v) => v.sum.writeQueries), rows_read: sum(ys, (v) => v.sum.rowsRead), rows_written: sum(ys, (v) => v.sum.rowsWritten) });
+    continue;
+  }
   const x = wm[p.minute];
   const y = dm[p.minute];
   if (x) Object.assign(p, { cf_requests: x.sum.requests, subrequests: x.sum.subrequests, errors: x.sum.errors, cpu_p50: x.quantiles.cpuTimeP50, cpu_p90: x.quantiles.cpuTimeP90, cpu_p99: x.quantiles.cpuTimeP99, wall_p50: x.quantiles.wallTimeP50 });
