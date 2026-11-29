@@ -26,16 +26,24 @@ async function stat(path) {
   return (await fetch(`${BASE}/api/v1/fs/stat?path=${encodeURIComponent(path)}`, { headers: H })).status;
 }
 
-const a = rnd(1000), b = rnd(300 * 1024);
+const a = rnd(1000), b = rnd(30 * 1024);
 let r = await form([['note', 'x'], ['file', a, 'a.bin'], ['file', b, 'b.bin']]);
-ok(r.status === 200 && r.body.files?.length === 2, `小表单多个文件 (${r.status})`);
+ok(r.status === 200 && r.body.files?.length === 2, `小表单 (≤ 64 KiB) 多个文件 (${r.status})`);
 ok(sha(await content(r.body.files[0].node.id)) === sha(a) && sha(await content(r.body.files[1].node.id)) === sha(b), '小表单内容一致');
 
-// 表单 > 1 MiB: 413, 提示改用原始 body / 分片, 不建目录不提交
-const big = rnd(MB + 123);
-r = await form([['note', 'x'], ['file', big, 'big.bin']]);
-ok(r.status === 413 && /raw body/.test(r.body.error ?? ''), `大表单 413 (${r.status} ${r.body.error})`);
-ok((await stat(`${P}/big.bin`)) === 404, '大表单没有提交');
+// 大于 64 KiB 的表单原样直通 TG (review #25): 文件前面的字段跳过, 内容和大小一致
+for (const n of [300 * 1024, 5 * MB + 3]) {
+  const big = rnd(n);
+  r = await form([['note', 'x'], ['file', big, `pass-${n}.bin`]]);
+  ok(r.status === 200 && r.body.data?.node?.size === n && sha(await content(r.body.data.node.id)) === sha(big), `大表单直通 ${n} 字节内容一致 (${r.status} ${r.body.error ?? ''})`);
+}
+// 大表单里有两个文件: 报错, 不静默只存第一个
+r = await form([['file', rnd(100 * 1024), 'two-a.bin'], ['file', rnd(100 * 1024), 'two-b.bin']]);
+ok(r.status === 400 && /exactly one file/.test(r.body.error ?? '') && (await stat(`${P}/two-a.bin`)) === 404, `大表单两个文件 400 (${r.status} ${r.body.error})`);
+// 超过一片: 413, 不建目录不提交
+const huge = rnd(20 * MB);
+r = await form([['file', huge, 'huge.bin']]);
+ok(r.status === 413 && (await stat(`${P}/huge.bin`)) === 404, `超过一片的表单 413 (${r.status} ${r.body.error})`);
 
 const raw = rnd(5 * MB + 7);
 const rr = await fetch(`${BASE}/api/v1/upload?path=${encodeURIComponent(P)}&name=raw.bin`, { method: 'POST', headers: { ...H, 'Content-Type': 'application/octet-stream' }, body: raw });

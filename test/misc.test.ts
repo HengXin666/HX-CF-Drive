@@ -204,11 +204,11 @@ describe('multipart 不用 formData (#25)', () => {
     expect(got.length).toBe(data.length);
     expect(got[data.length - 1]).toBe(data[data.length - 1]);
   });
-  it('表单超过 1 MiB: 413, 提示改用原始 body 或分片', async () => {
+  it('解析路径的表单超过 1 MiB: 413, 提示改用分片 (有 Content-Length 的大表单在路由里走 uploadFormPass)', async () => {
     const body = form('b1', [['file', 'big.bin', new Uint8Array(MULTIPART_MAX)]]);
     await expect(openMultipart(bytesStream(body), 'multipart/form-data; boundary=b1', body.length)).rejects.toMatchObject({ status: 413 });
     // 没有 Content-Length (分块传输): 读到上限 + 1 字节就停
-    await expect(openMultipart(bytesStream(body), 'multipart/form-data; boundary=b1', NaN)).rejects.toMatchObject({ status: 413, message: expect.stringMatching(/raw body/) });
+    await expect(openMultipart(bytesStream(body), 'multipart/form-data; boundary=b1', NaN)).rejects.toMatchObject({ status: 413, message: expect.stringMatching(/chunked upload/) });
   });
   it('没有 Content-Length 的小表单也能解析', async () => {
     const body = form('b2', [['file', 'a.txt', 'hi']]);

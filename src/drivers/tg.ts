@@ -228,6 +228,12 @@ export function multipartFrame(boundary: string, fields: Record<string, string>,
 }
 
 /**
+ * 把客户端的 multipart 表单原样转给 TG (upload.ts uploadFormPass): 用客户端的分隔线, 我们的字段和 document 头之后
+ * 先写 lead (已经读出来的那点文件开头), 再原生接上客户端剩下的字节 (文件其余部分 + 它自己的结尾分隔线), 不再加结尾
+ */
+export interface FormPass { boundary: string; lead: Uint8Array }
+
+/**
  * 分片内容: 恰好 size 字节的流 (原生 pipeTo, JS 不碰字节), 或往 writer 里写恰好 size 字节的函数 (按块写, 见 lib/bytes)
  */
 export type ChunkBody = ReadableStream<Uint8Array> | ((w: WritableStreamDefaultWriter<Uint8Array>) => Promise<void>);
@@ -237,15 +243,16 @@ export type ChunkBody = ReadableStream<Uint8Array> | ((w: WritableStreamDefaultW
  * workerd 下用 FixedLengthStream: 字节由运行时原生搬运, 并自动带 Content-Length。
  * 请求体那一侧先出错 (客户端断开, 比声明的短) 时抛 BodyError, 调用方据此回 400 而不是冷却 Bot (#25)
  */
-export async function sendChunkStream(bot: BotRow, channelId: string, body: ChunkBody, size: number, filename: string) {
-  const boundary = `hxd${rtUuid().replace(/-/g, '')}`;
+export async function sendChunkStream(bot: BotRow, channelId: string, body: ChunkBody, size: number, filename: string, form?: FormPass) {
+  const boundary = form?.boundary ?? `hxd${rtUuid().replace(/-/g, '')}`;
   const { head, tail } = multipartFrame(boundary, {
     chat_id: channelId,
     disable_notification: 'true',
     // 用 document 发送, 禁止 Telegram 识别成媒体再压缩
     disable_content_type_detection: 'true',
   }, filename);
-  const total = head.length + size + tail.length;
+  const lead = form?.lead;
+  const total = head.length + (lead?.length ?? 0) + size + (form ? 0 : tail.length);
   const { stream: { readable, writable }, native } = lengthStream(total);
   // 谁先失败: 请求体那一侧 (body) 还是 TG 那一侧 (tg)
   const st: { first: 'body' | 'tg' | null; bodyErr: unknown } = { first: null, bodyErr: null };
@@ -253,6 +260,7 @@ export async function sendChunkStream(bot: BotRow, channelId: string, body: Chun
     let w = writable.getWriter();
     try {
       await w.write(head);
+      if (lead?.length) await w.write(lead);
       if (typeof body === 'function') {
         await body(w);
       } else {
@@ -260,7 +268,7 @@ export async function sendChunkStream(bot: BotRow, channelId: string, body: Chun
         await body.pipeTo(writable, { preventClose: true });
         w = writable.getWriter();
       }
-      await w.write(tail);
+      if (!form) await w.write(tail);
       await w.close();
     } catch (e) {
       st.first ??= 'body';
@@ -293,7 +301,7 @@ export async function sendChunkStream(bot: BotRow, channelId: string, body: Chun
     throw e;
   }
   if (!msg.document?.file_id) throw new Error('telegram returned no document');
-  return { messageId: msg.message_id, fileId: msg.document.file_id };
+  return { messageId: msg.message_id, fileId: msg.document.file_id, fileSize: msg.document.file_size };
 }
 
 const asBodyError = (e: unknown) => (e instanceof BodyError ? e : new BodyError(String(e)));

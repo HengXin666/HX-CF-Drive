@@ -119,7 +119,7 @@ web 客户端 < 1 MiB 的文件改回一次性上传 (1 个请求, 第二轮为�
 已知限制:
 
 - 新 isolate 上 multipart 偶尔仍 10~14 ms (表单解析和响应构造在全局作用域里热不到)。对 CPU 敏感的大量上传请用原始 body 或分片。
-- multipart 表单和 MCP `upload` 仍限 1 MiB。
+- MCP `upload` 仍限 1 MiB。multipart 表单后来 (review #25) 大于 64 KiB 的改成原样直通 TG, 一次一个文件, ≤ 19 MiB。
 - 模糊搜索没命中时扫全表, CPU 随节点数涨 (本轮 p99 14 ms, 和清理请求同一分钟); 已按令牌限频。
 
 ### #25 第四轮: 大文件与集群并行 (run 46249798491)

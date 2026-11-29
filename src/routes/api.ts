@@ -15,7 +15,7 @@ import { checkUrl, fetchMore, fetchStart } from '../services/fetchurl';
 import { EXPORT_PAGE, exportPage, IMPORT_BATCH, importRows, TABLES } from '../services/backup';
 import { cachedStats, invalidateStats, liveUsage, putStats, STAT_KEYS, usageFromCounters } from '../services/stats';
 import { ensureParts, IMMUTABLE, loadBlob, serveNode } from '../services/serve';
-import { commitUpload, foldReceipts, initUpload, MULTIPART_MAX, MULTIPART_TOO_LARGE, openMultipart, openTicket, openTicketBare, putChunk, uploadStream } from '../services/upload';
+import { commitUpload, FORM_PASS_MIN, foldReceipts, initUpload, MULTIPART_TOO_LARGE, openMultipart, openTicket, openTicketBare, putChunk, uploadFormPass, uploadStream } from '../services/upload';
 import { type BatchReq, runBatch } from '../services/batch';
 import { type Category, CATEGORIES, categorySql } from '../lib/category';
 import { trash } from './trash';
@@ -397,7 +397,8 @@ api.post('/uploads/commit', requireScope('write'), async (c) => {
 
 /**
  * 一次性上传 (图床/PicGo/ShareX 用, 原始 body ≤ 一片 19 MiB)
- * - multipart/form-data: 字段 file (可多个字段名为 file), 可选 path; 整个表单 ≤ 1 MiB, 更大的回 413 (#25)
+ * - multipart/form-data: 字段 file。≤ 64 KiB 的表单在 Worker 里解析 (可以多个文件); 更大的原样直通 TG, 只取第一个文件,
+ *   文件 ≤ 一片 19 MiB (review #25); 没有 Content-Length 的表单 ≤ 1 MiB
  * - 其他 Content-Type: 原始 body, 必须带 ?name= 和 Content-Length
  */
 api.post('/upload', requireScope('write'), async (c) => {
@@ -408,14 +409,18 @@ api.post('/upload', requireScope('write'), async (c) => {
   const expiresAt = ttlAt(c.req.query('expiresIn'));
   const len = Number(c.req.header('Content-Length'));
   const multipart = ct.startsWith('multipart/form-data');
-  // 表单 > 1 MiB 直接 413, 先于建目录, 不读请求体 (#25, 见 openMultipart)
-  if (multipart && len > MULTIPART_MAX) throw new HttpError(413, MULTIPART_TOO_LARGE);
+  // 表单超过一片 (加 64 KiB 字段余量) 直接 413, 先于建目录, 不读请求体 (#25)
+  if (multipart && len > chunkSizeOf(c.env) + FORM_PASS_MIN) throw new HttpError(413, MULTIPART_TOO_LARGE);
   // 原始 body 超过一片要在 Worker 里按片切字节, 线上约 1.2 ms/MB (95 MB 112 ms), 远超 Free 计划每请求 10 ms (#25);
   // 一片以内原生直通 TG, CPU 和大小无关。更大的走分片接口, 同样先于建目录、不读请求体
   if (!multipart && len > chunkSizeOf(c.env)) throw new HttpError(413, rawTooLarge(chunkSizeOf(c.env)));
   const parent = await mkdirp(c.env, p.rootId, path);
   const results = [];
-  if (multipart) {
+  if (multipart && Number.isFinite(len) && len > FORM_PASS_MIN && c.req.raw.body) {
+    // 原样直通 TG, 字节不进 JS (见 uploadFormPass)
+    const node = await uploadFormPass(c.env, p, { parentId: parent.id, parent, overwrite, expiresAt, rename: c.req.query('rename') === '1' ? renameRandom : undefined }, c.req.raw.body, ct, len);
+    results.push({ node: publicNode(node), url: await linkFor(c, node) });
+  } else if (multipart) {
     // 不用 formData(): 它在 Worker 里缓冲并解析整个表单, CPU 随文件大小涨 (#25)
     const files = c.req.raw.body ? await openMultipart(c.req.raw.body, ct, len) : [];
     for (const f of files) {

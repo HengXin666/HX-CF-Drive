@@ -215,7 +215,13 @@ async function sendChunk(env: Env, t: Ticket, idx: number, body: ChunkBody, len:
     const r = await sendChunkStream(bot, chat, body, want, `${t.id}.${String(idx).padStart(5, '0')}.bin`);
     return { id: t.id, i: idx, c: chat, m: r.messageId, b: bot.id, f: r.fileId, s: want };
   } catch (e) {
-    if (e instanceof WarmStop) throw e;
+    return failSend(env, bots, bot, e);
+  }
+}
+
+/** 发送失败: 分清是客户端 (400) / TG 限流 (429, 冷却这个 Bot) / Bot 被撤销 (503) / 其他 (502) */
+async function failSend(env: Env, bots: { id: string }[], bot: { id: string }, e: unknown): Promise<never> {
+  if (e instanceof WarmStop) throw e;
     if (e instanceof BodyError) throw bodyHttpError(e);
     if (e instanceof TgRateLimit) {
       coolDown(bot.id, Math.ceil(e.retryAfterSec * 1200));
@@ -229,8 +235,7 @@ async function sendChunk(env: Env, t: Ticket, idx: number, body: ChunkBody, len:
     coolDown(bot.id, 30_000);
     // 上游原始错误只记日志
     console.error('telegram upload failed', bot.id, e);
-    throw new HttpError(502, 'telegram upload failed, retry', { 'Retry-After': '5' });
-  }
+  throw new HttpError(502, 'telegram upload failed, retry', { 'Retry-After': '5' });
 }
 
 /**
@@ -382,7 +387,7 @@ export async function uploadStream(
 // 超过 Free 计划每请求 10 ms。更大的文件用原始 body (?name=, curl --data-binary) 或分片上传, 它们 JS 不碰字节。
 
 export const MULTIPART_MAX = 1024 * 1024;
-export const MULTIPART_TOO_LARGE = `multipart/form-data is limited to ${MULTIPART_MAX} bytes; send larger files as a raw body (POST /api/v1/upload?name=..., curl --data-binary @file) or use chunked upload (/api/v1/uploads)`;
+export const MULTIPART_TOO_LARGE = `multipart/form-data is limited to one chunk (19 MiB; ${MULTIPART_MAX} bytes without Content-Length); use chunked upload (/api/v1/uploads) for larger files`;
 
 export interface FormFile { name: string; type: string; size: number; data: ByteReader }
 
@@ -477,4 +482,78 @@ export async function openMultipart(stream: ReadableStream<Uint8Array>, ct: stri
   br.release();
   if (known && body.length < len) throw new HttpError(400, 'body shorter than declared size');
   return parseMultipart(body, boundary).map((f) => ({ name: f.name, type: f.type, size: f.data.length, data: new ByteReader(null, f.data) }));
+}
+
+// ---------- multipart 原样直通 (review #25) ----------
+// 300 KB 的表单走上面的解析时, 整个表单要读进 JS、找分隔线、再写回去, 新 isolate 上 p99 10~13 ms。
+// 大于 FORM_PASS_MIN 的表单改成: 只读开头 (找到第一个文件字段的头), 把客户端的表单原样转给 TG ——
+// 用它自己的分隔线, 换上我们的字段和 document 头, 后面的字节 (文件其余部分 + 它自己的结尾) 原生直通, 不进 JS。
+// 文件大小用 TG 回的 file_size。代价: 这种表单只取第一个文件 (图床工具都是一次一个文件)。
+
+/** 小于等于它的表单还走上面的解析 (可以多个文件; 字节少, 解析便宜) */
+export const FORM_PASS_MIN = 64 * 1024;
+/** 只在开头这么多字节里找第一个文件字段的头 */
+const FORM_HEAD_MAX = 16 * 1024;
+
+export async function uploadFormPass(
+  env: Env, p: Principal, inp: Omit<InitInput, 'name' | 'size' | 'mime'> & { rename?: (name: string) => string },
+  stream: ReadableStream<Uint8Array>, ct: string, len: number,
+): Promise<NodeRow> {
+  const boundary = multipartBoundary(ct);
+  const br = new ByteReader(stream);
+  let head: Uint8Array;
+  try {
+    head = await br.read(Math.min(len, FORM_HEAD_MAX));
+  } catch (e) {
+    await br.cancel();
+    if (e instanceof BodyError) throw bodyHttpError(e);
+    throw e;
+  }
+  const fail = async (status: number, msg: string): Promise<never> => { await br.cancel(); throw new HttpError(status, msg); };
+  if (head.length < Math.min(len, FORM_HEAD_MAX)) return fail(400, 'body shorter than declared size');
+  const delim = enc.encode(`--${boundary}`);
+  const crlf2 = enc.encode('\r\n\r\n');
+  const next = enc.encode(`\r\n--${boundary}`);
+  let pos = indexOf(head, delim);
+  if (pos < 0) return fail(400, 'bad multipart body');
+  let file: { name: string; type: string; start: number } | null = null;
+  for (;;) {
+    pos += delim.length;
+    if (head[pos] === 45 && head[pos + 1] === 45) break; // "--": 结尾
+    const he = indexOf(head, crlf2, pos);
+    if (he < 0) return fail(400, `multipart part header not within the first ${FORM_HEAD_MAX} bytes`);
+    const h = partHeaders(dec.decode(head.subarray(pos, he)));
+    if (h.filename !== null) { file = { name: h.filename, type: h.type, start: he + 4 }; break; }
+    // 文件前面的普通字段 (要在开头这段里结束)
+    const end = indexOf(head, next, he + 4);
+    if (end < 0) return fail(400, `multipart field before the file is too large`);
+    pos = end + 2;
+  }
+  if (!file) return fail(400, 'no file');
+  br.release();
+  const lead = head.subarray(file.start);
+  const restLen = len - head.length;
+  // 文件大小的上限: 去掉最短的结尾 "\r\n--分隔线--"
+  const max = lead.length + restLen - (boundary.length + 6);
+  if (max > chunkSizeOf(env)) { await stream.cancel().catch(() => {}); throw new HttpError(413, MULTIPART_TOO_LARGE); }
+  const name = inp.rename ? inp.rename(file.name) : file.name;
+  const init = await prepareUpload(env, p, { ...inp, name, size: Math.max(1, max), mime: file.type || undefined });
+  if (init.done) { await stream.cancel().catch(() => {}); return init.node; }
+  const t = init.t;
+  const bots = await usableBots(env);
+  if (!bots.length) { await stream.cancel().catch(() => {}); throw new HttpError(429, 'all bots cooling down', { 'Retry-After': '30' }); }
+  const bot = pickBot(bots, `${t.id}:0`);
+  const chat = chunkChannel(await activeChannels(env), t.c, 0);
+  let r: Awaited<ReturnType<typeof sendChunkStream>>;
+  try {
+    r = await sendChunkStream(bot, chat, stream, restLen, `${t.id}.00000.bin`, { boundary, lead });
+  } catch (e) {
+    return failSend(env, bots, bot, e);
+  }
+  // 没回大小, 或比表单里能装下的还大: 表单不对。文件后面还剩一截 (结尾分隔线之外还有别的字段或文件): 后面的已经跟着发给 TG 丢掉了,
+  // 不能静默只存第一个, 报错让客户端改用小表单 / 原始 body。两种情况那条消息都留给孤儿清扫
+  if (!r.fileSize || r.fileSize > max) throw new HttpError(400, 'bad multipart body');
+  if (max - r.fileSize > 64) throw new HttpError(400, `multipart over ${FORM_PASS_MIN} bytes must contain exactly one file and nothing after it; send each file separately or as a raw body`);
+  t.z = r.fileSize;
+  return commitRefs(env, t, [{ id: t.id, i: 0, c: chat, m: r.messageId, b: bot.id, f: r.fileId, s: r.fileSize }]);
 }

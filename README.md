@@ -106,7 +106,7 @@ docs/                        部署, 额度, 接入, Telegram 配置, 方案对�
 - 浏览器端先算 sha256, 命中已有 blob 时 1 次请求完成上传。秒传只认自己或管理员登记的哈希, 受限令牌秒传管理员的文件还要求它在自己根目录下。
 - 每个分片返回一张签名回执, 客户端保存回执即可断点续传, 服务端不保存任何上传中的状态。网页端: 同一浏览器 24 小时内重新选择同一个文件 (同目录, 同名, 同大小, 同修改时间), 只补传缺的分片。
 - 大文件 (多于 256 片, 约 4.75 GiB) 每凑满一组 256 片就 fold 成一个聚合回执, commit 时验签很快; 清单按 256 片一段存进 `blob_parts`, 读取时按 Range 只加载用到的段。单文件不再受 D1 单行 2 MB 的限制。
-- 小文件也可以用 `POST /api/v1/upload` 一次性上传 (原始 body + `?name=`, 或 ≤ 1 MiB 的 multipart 表单), 适合 PicGo 和 ShareX。
+- 小文件也可以用 `POST /api/v1/upload` 一次性上传 (原始 body + `?name=`, 或 multipart 字段 file; 单个文件 ≤ 19 MiB), 适合 PicGo 和 ShareX。
 
 ## 📥 下载流程
 
@@ -288,6 +288,6 @@ node scripts/e2e.mjs             # 端到端冒烟
 - 回收站默认保留 `TRASH_DAYS` (7) 天, 也可以 `POST /api/v1/fs/purge` 立即彻底删除, 或 `POST /api/v1/fs/trash/empty` 清空。
 - 秒传只认自己或管理员登记的哈希, 受限令牌秒传管理员的文件还要求文件在自己根目录下有引用。服务端不重算哈希, 哈希由上传者自己负责。
 - TG 删除有 48 小时窗口, 回收站默认 7 天: 走回收站的文件, 字节基本都会留在频道里 (只删 D1 记录)。要真删, 删除后立即 `POST /api/v1/fs/purge`。
-- 一次性上传 (`POST /api/v1/upload`) 一个请求做完全部步骤, CPU p50 5.4 ms、p99 7.4 ms, 一片 (19 MiB) 以内和文件大小无关; 新 isolate 上 multipart 偶尔 10~14 ms。原始 body 限一片 (19 MiB), 更大的回 413, 请用分片上传 (每请求 1~5 ms): 超过一片要在 Worker 里按片切字节, 约 1.2 ms/MB (95 MB 实测 112 ms)。WebDAV PUT 没法分片, 超过一片时同样约 1.2 ms/MB。multipart 表单和 MCP `upload` 限 1 MiB (见 [docs/BENCHMARK.md](docs/BENCHMARK.md) 与 #25)。
+- 一次性上传 (`POST /api/v1/upload`) 一个请求做完全部步骤, CPU p50 5.4 ms、p99 7.4 ms, 一片 (19 MiB) 以内和文件大小无关。大于 64 KiB 的 multipart 表单原样直通 TG (一次一个文件), 和原始 body 一样不碰字节。原始 body 限一片 (19 MiB), 更大的回 413, 请用分片上传 (每请求 1~5 ms): 超过一片要在 Worker 里按片切字节, 约 1.2 ms/MB (95 MB 实测 112 ms)。WebDAV PUT 没法分片, 超过一片时同样约 1.2 ms/MB。MCP `upload` 限 1 MiB (见 [docs/BENCHMARK.md](docs/BENCHMARK.md) 与 #25)。
 
 </details>
