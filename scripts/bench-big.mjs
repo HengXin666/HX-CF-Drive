@@ -148,19 +148,22 @@ async function downloadPar(id, size, chunk, conc, sha) {
 }
 
 const started = new Date().toISOString();
-let ref = null;
 try {
   for (const c of CONCS) {
     const p = await phase(`big_up_c${c}`, `分片上传 ${SIZE / MB} MiB, ${c} 路并发`, async () => {
-      const u = await chunkUpload(`up-c${c}.bin`, c);
-      ref = { id: u.node.id, sha: u.sha };
-      return u.res;
+      return (await chunkUpload(`up-c${c}.bin`, c)).res;
     });
     void p;
   }
   const chunk = Number(process.env.CHUNK ?? 19922944);
-  await phase('big_dl_seq', `完整下载 ${SIZE / MB} MiB, 单连接顺序续拉`, () => downloadSeq(ref.id, SIZE, ref.sha));
-  for (const c of DL_CONCS) await phase(`big_dl_par${c}`, `完整下载 ${SIZE / MB} MiB, 按片 ${c} 路并行`, () => downloadPar(ref.id, SIZE, chunk, c, ref.sha));
+  // 每种下载方式各用一份新上传的文件 (不在计时内): 同一个文件下第二次时 file_path 已在 isolate / Cache API 里, TG 侧也更热, 不公平
+  const fresh = async (tag) => { const u = await chunkUpload(`dl-${tag}.bin`, Math.max(...CONCS)); return { id: u.node.id, sha: u.sha }; };
+  let f = await fresh('seq');
+  await phase('big_dl_seq', `完整下载 ${SIZE / MB} MiB, 单连接顺序续拉`, () => downloadSeq(f.id, SIZE, f.sha));
+  for (const c of DL_CONCS) {
+    f = await fresh(`par${c}`);
+    await phase(`big_dl_par${c}`, `完整下载 ${SIZE / MB} MiB, 按片 ${c} 路并行`, () => downloadPar(f.id, SIZE, chunk, c, f.sha));
+  }
   if (!process.env.BIG_NO_RAW) {
     await phase('big_raw95', '一次性上传 95 MB (POST /upload 原始 body, 服务端一个请求写 5 片)', async () => {
       const size = 95 * 1000 * 1000;
@@ -174,6 +177,8 @@ try {
   console.error('! 出错:', e.message);
   phases.push({ key: 'error', label: String(e.message).slice(0, 300) });
 } finally {
+  // 清理放在单独的一分钟, 不混进最后一个阶段的 CF 统计
+  if (!process.env.BENCH_FAST) await sleep(60000 - (Date.now() % 60000) + 500);
   const st = await json('GET', `/fs/stat?path=${encodeURIComponent(P)}`);
   let purge = null;
   if (st.json?.node?.id) {
