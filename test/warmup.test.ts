@@ -4,7 +4,7 @@ import { activeChannels, allBots, invalidateBotCache, invalidateChannelCache } f
 import { inWarmup, lengthStream, rtFetch, warming, WarmStop } from '../src/lib/rt';
 import { newId } from '../src/lib/util';
 import { api } from '../src/routes/api';
-import { uploadStream } from '../src/services/upload';
+import { chunkChannel, uploadStream } from '../src/services/upload';
 import { warmup } from '../src/services/warmup';
 import { HttpError } from '../src/lib/util';
 
@@ -105,5 +105,14 @@ describe('一次性上传在进程内不签票据 / 回执 (#25)', () => {
   it('多片: 清单按顺序, 每片大小对', async () => {
     const r = await run(5, 2, true);
     expect(r.manifest.map((x: { m: number; s: number }) => [x.m, x.s])).toEqual([[101, 2], [102, 2], [103, 1]]);
+  });
+});
+
+describe("大文件的分片轮转到多个频道 (#25)", () => {
+  it("从票据频道起轮转, 第 0 片不变; 票据频道不再活跃时整份用它", () => {
+    const ch = ["a", "b", "c"];
+    expect([0, 1, 2, 3, 4].map((i) => chunkChannel(ch, "b", i))).toEqual(["b", "c", "a", "b", "c"]);
+    expect(chunkChannel(ch, "x", 5)).toBe("x");
+    expect(chunkChannel(["a"], "a", 7)).toBe("a");
   });
 });

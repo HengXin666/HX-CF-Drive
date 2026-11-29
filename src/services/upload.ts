@@ -190,6 +190,17 @@ export async function putChunk(env: Env, t: Ticket, idx: number, body: ChunkBody
   return sealJson(env.SIGNING_KEY, RECEIPT, await sendChunk(env, t, idx, body, len));
 }
 
+/**
+ * 第 idx 片发到哪个频道: 从票据里的频道 (第 0 片) 起在活跃频道里轮转。
+ * TG 限制 Bot 每个群/频道每分钟约 20 条, 以前整个文件只进一个频道, 大文件并发上传卡在这 20 片/分 (约 380 MiB/分);
+ * 轮转后 N 个频道就是 N 倍。清单本来就按片记频道 (ChunkRef.c), 读取 / 删除 / 清扫都不用改 (#25)。
+ * 票据里的频道已不再活跃 (改成只读等) 时整份文件仍用它, 和以前一样。
+ */
+export function chunkChannel(channels: string[], first: string, idx: number): string {
+  const p = channels.indexOf(first);
+  return p < 0 ? first : channels[(p + idx) % channels.length];
+}
+
 /** 发一片, 返回未签名的回执 (进程内直接用, 对外由 putChunk 签名) */
 async function sendChunk(env: Env, t: Ticket, idx: number, body: ChunkBody, len: number): Promise<Receipt> {
   const count = chunkCountOf(t.z, t.k);
@@ -199,9 +210,10 @@ async function sendChunk(env: Env, t: Ticket, idx: number, body: ChunkBody, len:
   const bots = await usableBots(env);
   if (!bots.length) throw new HttpError(429, 'all bots cooling down', { 'Retry-After': '30' });
   const bot = pickBot(bots, `${t.id}:${idx}`);
+  const chat = chunkChannel(await activeChannels(env), t.c, idx);
   try {
-    const r = await sendChunkStream(bot, t.c, body, want, `${t.id}.${String(idx).padStart(5, '0')}.bin`);
-    return { id: t.id, i: idx, c: t.c, m: r.messageId, b: bot.id, f: r.fileId, s: want };
+    const r = await sendChunkStream(bot, chat, body, want, `${t.id}.${String(idx).padStart(5, '0')}.bin`);
+    return { id: t.id, i: idx, c: chat, m: r.messageId, b: bot.id, f: r.fileId, s: want };
   } catch (e) {
     if (e instanceof WarmStop) throw e;
     if (e instanceof BodyError) throw bodyHttpError(e);
