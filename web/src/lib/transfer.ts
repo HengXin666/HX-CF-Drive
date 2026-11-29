@@ -2,7 +2,7 @@
 // - 上传进度 (凭证 + 回执 + 聚合回执) 存 localStorage, 24 小时内重选同一文件自动续传, 只补传缺的分片
 // - 大文件每凑满一组 256 片就 fold 成一个聚合回执, commit 时不用一次验几千个签名 (#12)
 // - 大文件下载 (File System Access) 每段自动重试, 中断后进度存 IndexedDB, 再点下载接着写 (#13)
-import { api, auth, type Node } from './api';
+import { api, ApiError, auth, type Node } from './api';
 import { sha256File } from './sha256';
 import { demoDownload } from '../demo/media';
 
@@ -17,17 +17,38 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export interface UploadOpts { name?: string; overwrite?: boolean; /** 多少秒后自动删除 (#22 TTL) */ expiresIn?: number }
 
-/*
- * 所有文件 (包括小文件) 都走分片流程 init + chunk + commit (#25)。以前 < 1 MiB 走一次性上传 POST /upload,
- * 少 2 个请求, 但那个请求要把建目录、申请、写 TG、提交、签直链全做完, 生产上实测 CPU 5~28 ms, 常超过
- * Free 计划每请求 10 ms; 拆成 3 个请求后每个 1~5 ms。顺带小文件也有秒传 (先算 sha256, 小文件很快)。
+/**
+ * 小于这个大小的文件走一次性上传 POST /upload: 1 个请求 (分片流程是 init + chunk + commit 3 个), 也不用先算哈希。
+ * 代价是这些小文件没有秒传 (不登记 sha256), 重复上传会再占一份 TG 空间 (都 < 1 MB, 可以接受)。
+ * c530f98 曾为压 CPU 改成全走分片 (3 个请求); 启动预热后 POST /upload 线上 CPU p99 约 10 ms (#25), 改回 1 个请求省 Workers 请求额度。
  */
+export const SINGLE_MAX = 1024 * 1024;
+
+/** 一次性上传小文件; TG 限流时服务端回 429, 按 Retry-After 重试 (请求体是 Blob, 可以重发) */
+async function uploadSmall(file: File, dir: string, name: string, overwrite: boolean, onProgress: (p: Progress) => void, expiresIn?: number): Promise<Node> {
+  onProgress({ phase: 'upload', ratio: 0 });
+  const q = new URLSearchParams({ path: dir, name, ...(overwrite ? { overwrite: '1' } : {}), ...(expiresIn ? { expiresIn: String(expiresIn) } : {}) });
+  for (let tries = 0; ; tries++) {
+    const r = await fetch(`/api/v1/upload?${q}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${auth.get()}`, ...(file.type ? { 'Content-Type': file.type } : {}) },
+      body: file,
+    }).catch(() => null);
+    const j = r ? ((await r.json().catch(() => ({}))) as { data?: { node: Node }; error?: string }) : {};
+    if (r?.ok && j.data) { onProgress({ phase: 'done', ratio: 1 }); return j.data.node; }
+    const status = r?.status ?? 0;
+    // 409 同名, 4xx 参数错误: 重试没用, 交给队列显示
+    if ((status >= 400 && status < 500 && status !== 429 && status !== 408) || tries >= 8) throw new ApiError(status, j.error ?? `HTTP ${status}`);
+    await sleep(Number(r?.headers.get('Retry-After') || 2 ** Math.min(tries, 5)) * 1000);
+  }
+}
 
 /** 上传一个文件, 返回服务端建好的节点 (调用方直接插进列表, 不用重新列目录) */
 export async function uploadFile(file: File, dir: string, onProgress: (p: Progress) => void, opts: UploadOpts = {}, concurrency = 2): Promise<Node | null> {
   const name = opts.name ?? file.name;
   const key = `hxd_up:${dir}:${name}:${file.size}:${file.lastModified}`;
   let state = JSON.parse(localStorage.getItem(key) ?? 'null') as State | null;
+  if (!state && file.size > 0 && file.size < SINGLE_MAX) return uploadSmall(file, dir, name, !!opts.overwrite, onProgress, opts.expiresIn);
   if (!state) {
     const sha256 = file.size ? await sha256File(file, (r) => onProgress({ phase: 'hash', ratio: r })) : undefined;
     const init = await api<{ done: boolean; ticket: string; chunkSize: number; chunkCount: number; node?: Node }>('POST', '/uploads', {
