@@ -23,7 +23,7 @@
 import type { Env } from '../env';
 import { inWarmup } from '../lib/rt';
 import { sealJson } from '../lib/sign';
-import { RECEIPT, TICKET } from './upload';
+import { parseMultipart, RECEIPT, TICKET } from './upload';
 
 type App = { fetch(req: Request, env: Env, ctx: ExecutionContext): Response | Promise<Response> };
 
@@ -145,8 +145,26 @@ export async function warmRequests(env: Env): Promise<(() => Request)[][]> {
 
 const ctx = { waitUntil() {}, passThroughOnException() {}, props: {} } as unknown as ExecutionContext;
 
+/**
+ * multipart 找分隔线的循环 (Boyer-Moore-Horspool) 在大表单上要跑几万次, 新 isolate 里它还在解释执行:
+ * 预热的小表单只让它编译, 不够让 V8 把这个循环优化掉。启动时用一个 512 KiB 的表单把它跑热 (纯 JS, 全局作用域允许)。
+ * 线上 300 KB multipart 冷 isolate p99 约 10.5 ms, 是唯一还会超过 10 ms 的常规接口 (#25)
+ */
+function warmMultipart(): void {
+  const b = 'warmBoundary0123456789';
+  const head = new TextEncoder().encode(`--${b}\r\nContent-Disposition: form-data; name="file"; filename="w.bin"\r\nContent-Type: application/octet-stream\r\n\r\n`);
+  const tail = new TextEncoder().encode(`\r\n--${b}--\r\n`);
+  const size = 512 * 1024;
+  const body = new Uint8Array(head.length + size + tail.length);
+  body.set(head);
+  for (let i = 0; i < size; i++) body[head.length + i] = (i * 131 + 7) & 255;
+  body.set(tail, head.length + size);
+  for (let k = 0; k < 3; k++) parseMultipart(body, b);
+}
+
 /** 跑一遍预热。返回每个请求的状态码, 抛错的返回错误信息 (测试用: 应该只停在全局作用域做不了的事上) */
 export function warmup(app: App): Promise<(number | string)[][]> {
+  try { warmMultipart(); } catch { /* 只是少热一段 */ }
   const env = warmEnv();
   return inWarmup({ fetch: fakeTg }, async () => Promise.all((await warmRequests(env)).map(async (group) => {
     const out: (number | string)[] = [];
