@@ -276,7 +276,7 @@ npx wrangler d1 execute hx-cf-drive --remote --file d1-20261129-1930.sql -y
 # 然后重新运行部署工作流 (会把新库的 id 写进配置并跑迁移, 已经应用过的迁移会跳过)
 ```
 
-导出里包含 `d1_migrations`, 所以恢复后迁移记录也是对的。2026-11-29 用线上导出 (490 节点, 427 blob) 在本地空库上验证过恢复。
+导出里包含 `d1_migrations`, 所以恢复后迁移记录也是对的。D1 里的 Bot token 是用 `SIGNING_KEY` 派生的密钥加密存放的: 恢复到新部署时用同一个 `SIGNING_KEY`; 换了的话这些 Bot 会退回 `BOT_TOKENS` 里同 id 的 token, 两边都没有的要在后台重新添加。2026-11-29 用线上导出 (490 节点, 427 blob) 在本地空库上验证过恢复。
 
 手动导出:
 

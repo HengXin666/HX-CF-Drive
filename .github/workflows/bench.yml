@@ -6,6 +6,10 @@
 name: Bench
 
 on:
+  # 每周一跑一次常规实测, 任何接口 CPU p99 超过 Free 计划的 10 ms 就让这次运行失败 (GitHub 会发邮件)。
+  # 盯的是启动预热 (src/services/warmup.ts) 依赖的平台行为: 启动阶段的 CPU 不算进请求; 哪天变了 p99 会跳回 20 ms 左右
+  schedule:
+    - cron: '0 19 * * 0' # 周日 UTC 19:00 = 北京时间周一 03:00
   workflow_dispatch:
     inputs:
       client:
@@ -33,6 +37,8 @@ on:
 
 jobs:
   bench:
+    # 定时运行只在自己的部署仓库 (DEPLOY_ENABLED) 上跑
+    if: github.event_name == 'workflow_dispatch' || vars.DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -100,3 +106,10 @@ jobs:
         with:
           name: bench
           path: bench.json
+      - name: 检查 CPU (每个接口 p99 ≤ 10 ms)
+        # 同一分钟混进了别的请求 (CF 计数比客户端多一半以上, 如搜索和收尾清理同一分钟) 的阶段不算
+        run: |
+          bad=$(jq -r '[.phases[] | select(.cpu_p99 != null and (.cf_requests // 0) <= .requests * 1.5 and .cpu_p99 > 10000) | "\(.label) p99 \(.cpu_p99 / 1000) ms"] | join("; ")' bench.json)
+          echo "### CPU p99" >> "$GITHUB_STEP_SUMMARY"
+          jq -r '.phases[] | "- \(.label): p50 \((.cpu_p50 // 0) / 1000) / p99 \((.cpu_p99 // 0) / 1000) ms"' bench.json >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$bad" ]; then echo "::error::CPU p99 超过 10 ms: $bad"; exit 1; fi

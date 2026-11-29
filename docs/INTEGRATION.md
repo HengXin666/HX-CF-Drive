@@ -122,7 +122,7 @@ curl -X PUT --data-binary @part0 "$CHUNK_URL?i=0&ticket=$TICKET"
 ### 下载与续传
 
 - `GET /api/v1/files/:id/content` 和签名直链都支持 `Range`; 带 `If-Range: <ETag>` 时内容变了会返回 200 整个文件。
-- Free 计划单次响应最多拼约 456 MB, 超出返回 206。按 `Content-Range` 的结束位置继续发 `Range: bytes=<end+1>-` 直到拿满。
+- Free 计划单次响应最多拼约 456 MB。带 Range 的请求超出部分不回 (206, 按 `Content-Range` 的结束位置继续发 `Range: bytes=<end+1>-` 直到拿满); 不带 Range 的请求照样回 200 和完整的 Content-Length, 拼到上限就断开连接, 客户端会看到传输中断 (curl 退出码 18, 用 `curl -C -` 续传; wget / aria2 自动续传), 不会把残缺文件当成完整的。浏览器 `<video>` / `<audio>` 的开放式 Range 每次只回到所在分片的末尾 (单片直通, CPU 最低), 播放器会接着要。
 - aria2, IDM, `curl -C - -o a.bin "<直链>"` 都能断点续传 (curl 每次只拿到一段, 需要循环到文件大小为止)。
 
 可选参数: `overwrite` 覆盖同名文件, `mkdirs: false` 禁止自动建目录。一次性上传 (`POST /upload` 原始 body) 限一片 19 MiB, 超过的文件必须走分片接口。
@@ -259,7 +259,7 @@ async function upload(file, path = '/') {
 
 `/f/*` 已开启 CORS, 可以跨域加载。所有文件内容都带 `Content-Security-Policy: sandbox`: 图片, 音视频照常内联显示, html / svg 打开后脚本不执行 (PDF 例外, 不带 sandbox 以便浏览器内置查看器打开)。
 
-大文件 (冷读超过约 456 MB) 单次响应会被 206 截断, 浏览器直接点链接下载会只拿到第一段。网页端会自动按 Content-Range 续拉 (`web/src/lib/transfer.ts` 的 `download`), 或用支持断点续传的下载器 (aria2, IDM)。播放器本身就按 Range 请求, 不受影响。
+大文件 (冷读超过约 456 MB) 一个响应拼不完: 不带 Range 时传到上限就断开 (浏览器显示下载失败, 点 "继续" 会带 Range 接着下), 所以大文件请用网页端 (超过 3 片自动 4 路并行分段, `web/src/lib/transfer.ts` 的 `download`) 或支持断点续传的下载器 (aria2 `-x4`, wget, IDM, `curl -C -`)。播放器本身就按 Range 请求, 不受影响。另外不带 Range 拼多片时每片约 2 ms CPU, 超过约 4 片 (76 MiB) 会超过 Free 计划每请求 10 ms (CF 对偶尔超出有宽限)。
 
 ## 8. 从其他 Worker 或服务端调用
 

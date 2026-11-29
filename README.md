@@ -113,7 +113,7 @@ docs/                        部署, 额度, 接入, Telegram 配置, 方案对�
 <p align="center"><img src="docs/assets/download-flow.svg" width="100%" alt="下载流程与子请求预算"></p>
 
 - Free 计划单次调用最多 50 个外部子请求, 默认预算 `SUBREQ_BUDGET = 48`。冷分片 2 次 (getFile + 下载), 热分片 1 次。
-- 单次响应冷拼最多 24 片 (约 456 MiB), 热拼最多 48 片, 超出部分返回 206, 网页端, 播放器, 下载器按 Range 续拉。
+- 单次响应冷拼最多 24 片 (约 456 MiB), 热拼最多 48 片。带 Range 的超出部分不回 (206), 网页端, 播放器, 下载器按 Range 续拉; 不带 Range 的拼到上限就断开连接 (明确的传输中断, 不会静默存成残缺文件)。
 - file_path 在 isolate 内存里缓存 50 分钟 (Telegram 保证至少有效 1 小时), 热文件不再调用 getFile。
 - Workers Paid 计划子请求上限 10,000, 调大 `SUBREQ_BUDGET` 即可一次拼更多片。
 - 断点续传: 服务端支持 Range 和 If-Range, aria2, IDM, `curl -C -` 都能续。网页端 (Chrome / Edge, 大于 400 MB 时用 File System Access 写本地文件) 每段失败自动重试 (指数退避, 最多 8 次); 最终失败或关掉页面后, 再点同一个文件的下载会接着写, 文件内容变了就从头开始。其他浏览器交给浏览器自带下载。
@@ -280,7 +280,7 @@ node scripts/e2e.mjs             # 端到端冒烟
 <summary>展开查看</summary>
 
 - Telegram 单分片 ≤ 20 MB (getFile 上限), 因此固定 19 MiB 分片。
-- Free 计划单次响应冷拼 24 片, 热拼 48 片, 超出部分 206 截断。不带 Range 的客户端 (如 curl 直接下大文件) 只能拿到第一段。
+- Free 计划单次响应冷拼 24 片, 热拼 48 片。不带 Range 的客户端下更大的文件会在上限处断开: `curl -C -` / wget / aria2 能续传完, 网页端超过 3 片自动并行分段。
 - Cache API 在 `*.workers.dev` 上不生效, 边缘缓存需要绑定自定义域名。
 - 搜索用 `LIKE '%q%'`, 未命中时扫全表, 是 D1 读行的主要来源, 已按令牌限频 (`SEARCH_PER_MIN`, 默认 6/分)。
 - WebDAV 的 LOCK 是假锁, 只为兼容 Windows 和 Finder。
