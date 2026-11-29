@@ -93,12 +93,34 @@
 
 期间 0 次 exceededCpu / exceededResources。和字节数、链路快慢相关的 CPU 已经去掉 (原始 body 4 MiB 和 300 KB 一样, 慢链路不比快链路高); 剩下的是每个请求的固定开销, 主要在新 isolate 上 (tail 里 wall ≈ 1 s 的请求)。
 
+### #25 第三轮: 启动预热 (00f4509)
+
+剩下的 CPU 几乎都是新 isolate 首个请求的 "首次执行" (V8 懒编译, 建内联缓存, Hono 初始化): 热 isolate 上 `POST /upload` 1~2 ms, 新 isolate 上 7~15 ms。改动:
+
+- `src/services/warmup.ts`: 模块加载时用假 D1 / 假 TG 把上传, 分片, 下载, 直链, MCP, WebDAV 各走一遍。每请求的 cpuTime 不含启动阶段 (另有 1 秒启动上限), 首个真实请求就是热的。全局作用域不许建管道和带 body 的请求/响应, 预热停在那里; 假实现经 `src/lib/rt.ts` 的 AsyncLocalStorage 作用域切换, 不会漏到真实请求。
+- 一次性上传在进程内不再签票据和回执 (省 4 次 HMAC + JSON + base64); MCP 内层 app 换 PatternRouter (以前首次调用时编译整张路由大正则)。
+- 本机量法: `node scripts/coldcpu/cold.mjs <标签> [场景] [N]` (每个场景 N 个新进程取中位数, 标签以 `-nowarm` 结尾关预热)。node 下新 isolate 首个请求: 原始 body 上传 8~9 → 3.8 ms, MCP 10~11 → 4.6 ms, Range 7 → 4 ms, stat 3.3 → 1.2 ms。
+
+Actions 重跑 (run 46243393608, 原始数据 `docs/bench/2026-11-29-r3.json`), CPU (p50 / p90 / p99, ms):
+
+| 接口 | 第二轮 | 第三轮 (预热) |
+| --- | --- | --- |
+| 一次性上传 300 KB (`POST /upload` 原始 body) | 9.4 / 15.7 / 21.8 | 5.2 / 8.6 / 10.0 |
+| 分片上传 (每请求, 19 MiB 片) | 2.9 / 5.7 / 5.8 | 2.3 / 3.4 / 3.5 |
+| 完整下载 40 MB (3 片) | 8.5 / 16.9 / 16.9 | 4.1 / 5.1 / 5.1 |
+| Range 读 1 KB | 2.2 / 8.7 / 12.7 | 1.2 / 4.5 / 8.4 |
+| 签名直链 /f 300 KB | - | 1.2 / 3.6 / 4.2 |
+| 按路径 stat | 1.8 / 2.7 / 6.5 | 0.8 / 1.1 / 1.3 |
+
+本机去代理 + `wrangler tail` (部署后新 isolate 居多, ms): 原始 body 300 KB 8, 4, 3, 慢链路 9; multipart 300 KB 14, 10, 7, 慢链路 7; MCP upload 200~900 KB 5, 9, 8, 6 (第二轮 12~24); Range 1 KB 7, 6, 1; 分片 chunk 19 MiB 2 / 4。
+
+web 客户端 < 1 MiB 的文件改回一次性上传 (1 个请求, 第二轮为了 CPU 拆成 init + chunk + commit 3 个), 省 Workers 请求额度。
+
 已知限制:
 
-- `POST /upload` 一个请求里要建目录、申请、写 TG、提交、签直链, 新 isolate 上 CPU 常在 10~20 ms, 偶尔近 30 ms, 和文件大小无关。web 客户端因此全部走分片 (init + chunk + commit, 每个请求 1~5 ms); 图床 / API 调用方对 CPU 敏感时也请用分片。
-- multipart 表单限 1 MiB (找分隔线要在 JS 里扫字节), 更大的回 413; 慢链路上 300 KB 表单仍约 20 ms (原因未定位)。
-- MCP `upload` 在同一个请求里还要解析 JSON 和 base64, 12~24 ms, 已限 1 MiB。
-- 完整下载多片拼接 (不带 Range) p99 约 17 ms; web 客户端大文件下载按段 Range 请求, 不走这条。
+- 新 isolate 上 multipart 偶尔仍 10~14 ms (表单解析和响应构造在全局作用域里热不到)。对 CPU 敏感的大量上传请用原始 body 或分片。
+- multipart 表单和 MCP `upload` 仍限 1 MiB。
+- 模糊搜索没命中时扫全表, CPU 随节点数涨 (本轮 p99 14 ms, 和清理请求同一分钟); 已按令牌限频。
 
 ## 3. 外推模型
 
