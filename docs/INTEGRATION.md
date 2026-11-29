@@ -44,7 +44,7 @@ curl -X POST -H "Authorization: Bearer $ADMIN" -H "Content-Type: application/jso
 | POST | `/api/v1/fs/expire` `{id或path, expiresIn}` | 文件到期自动删除 (TTL): expiresIn 秒 (60 ~ 10 年), `null` 取消; 到期后访问返回 410, 定时维护移进回收站 (目录连同内容)。上传接口 (`/upload?expiresIn=`, `/uploads` 的 `expiresIn`, MCP `upload`) 也能直接带 |
 | GET | `/api/v1/fs/manifest?id=` | 分片清单 `{size, chunkSize, chunks: [{bot, fileId, size}]}`; 持有对应 Bot 令牌的客户端可直接从 TG 拉取 (read, 只限自己的子树; file_id 没有 Bot 令牌用不了) |
 | GET | `/api/v1/files/:id/content` | 读取内容, 支持 Range, `?download=1` |
-| POST | `/api/v1/upload?path=&rename=1` | 一次性上传: 原始 body + `?name=` (推荐; Worker 不碰字节, 大小只受 CF 请求体 100 MB 限制), 或 multipart 字段 file (可多个)。**multipart 整个表单 ≤ 1 MiB**, 更大的回 413 (找分隔线要在 Worker 里扫字节, 超过 Free 计划每请求 10 ms CPU, 见 #25), 请改用原始 body (`curl --data-binary @a.png "$BASE/api/v1/upload?path=/picgo&name=a.png"`) 或分片上传 |
+| POST | `/api/v1/upload?path=&rename=1` | 一次性上传: 原始 body + `?name=` (推荐; Worker 不碰字节, **≤ 一片 19 MiB**, 更大的回 413, 请用分片上传: 超过一片要在 Worker 里按片切字节, 约 1.2 ms/MB CPU, 见 #25), 或 multipart 字段 file (可多个)。**multipart 整个表单 ≤ 1 MiB**, 更大的回 413 (找分隔线要在 Worker 里扫字节, 超过 Free 计划每请求 10 ms CPU, 见 #25), 请改用原始 body (`curl --data-binary @a.png "$BASE/api/v1/upload?path=/picgo&name=a.png"`) 或分片上传 |
 | POST | `/api/v1/uploads` | 分片上传: 初始化, 返回签名凭证 ticket 与公网分片地址 chunkUrl (v0.4) |
 | PUT | `/api/v1/uploads/chunk?i=&ticket=` | 分片上传: 传第 i 片, 返回签名回执 receipt。可以不带令牌, 只凭票据 (v0.4, 见下文 "只凭票据直传") |
 | POST | `/api/v1/uploads/fold` `{ticket, receipts}` | 分片上传 (可选): 一组 256 片的回执换一个聚合回执 fold |
@@ -125,7 +125,7 @@ curl -X PUT --data-binary @part0 "$CHUNK_URL?i=0&ticket=$TICKET"
 - Free 计划单次响应最多拼约 456 MB, 超出返回 206。按 `Content-Range` 的结束位置继续发 `Range: bytes=<end+1>-` 直到拿满。
 - aria2, IDM, `curl -C - -o a.bin "<直链>"` 都能断点续传 (curl 每次只拿到一段, 需要循环到文件大小为止)。
 
-可选参数: `overwrite` 覆盖同名文件, `mkdirs: false` 禁止自动建目录。单个请求体不能超过 100 MB (CF 免费计划), 所以超过 19 MiB 的文件必须走分片接口。
+可选参数: `overwrite` 覆盖同名文件, `mkdirs: false` 禁止自动建目录。一次性上传 (`POST /upload` 原始 body) 限一片 19 MiB, 超过的文件必须走分片接口。
 
 ## 2.1 MCP (给 AI Agent 用)
 
@@ -183,7 +183,7 @@ rclone ls hxd:
 rclone copy ./photos hxd:/photos --transfers 2
 ```
 
-单个文件 ≤ 100 MB 时 WebDAV 上传最方便 (Worker 请求体上限 100 MB)。更大的文件请用分片 API 或 Web 界面。
+单个文件 ≤ 100 MB 时 WebDAV 上传最方便 (Worker 请求体上限 100 MB)。超过一片 (19 MiB) 的 PUT 要在 Worker 里按片切字节, 约 1.2 ms/MB CPU, 会超过 Free 计划每请求 10 ms (CF 对偶尔超出有宽限); 经常传大文件请用分片 API 或 Web 界面。
 
 ### 其他客户端
 

@@ -288,6 +288,6 @@ node scripts/e2e.mjs             # 端到端冒烟
 - 回收站默认保留 `TRASH_DAYS` (7) 天, 也可以 `POST /api/v1/fs/purge` 立即彻底删除, 或 `POST /api/v1/fs/trash/empty` 清空。
 - 秒传只认自己或管理员登记的哈希, 受限令牌秒传管理员的文件还要求文件在自己根目录下有引用。服务端不重算哈希, 哈希由上传者自己负责。
 - TG 删除有 48 小时窗口, 回收站默认 7 天: 走回收站的文件, 字节基本都会留在频道里 (只删 D1 记录)。要真删, 删除后立即 `POST /api/v1/fs/purge`。
-- 一次性上传 (`POST /api/v1/upload`) 一个请求做完全部步骤, CPU p50 5.4 ms、p99 7.4 ms, 一片 (19 MiB) 以内和文件大小无关; 新 isolate 上 multipart 偶尔 10~14 ms。超过一片 (19 MiB) 的一次性上传 / WebDAV PUT 要在 Worker 里按片切字节, 约 1.2 ms/MB (95 MB 实测 112 ms), 大文件请用分片上传 (每请求 1~5 ms)。multipart 表单和 MCP `upload` 限 1 MiB (见 [docs/BENCHMARK.md](docs/BENCHMARK.md) 与 #25)。
+- 一次性上传 (`POST /api/v1/upload`) 一个请求做完全部步骤, CPU p50 5.4 ms、p99 7.4 ms, 一片 (19 MiB) 以内和文件大小无关; 新 isolate 上 multipart 偶尔 10~14 ms。原始 body 限一片 (19 MiB), 更大的回 413, 请用分片上传 (每请求 1~5 ms): 超过一片要在 Worker 里按片切字节, 约 1.2 ms/MB (95 MB 实测 112 ms)。WebDAV PUT 没法分片, 超过一片时同样约 1.2 ms/MB。multipart 表单和 MCP `upload` 限 1 MiB (见 [docs/BENCHMARK.md](docs/BENCHMARK.md) 与 #25)。
 
 </details>

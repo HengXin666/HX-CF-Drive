@@ -42,7 +42,7 @@ export const GROUPS: Group[] = [
     id: 'upload', title: '上传',
     note: '≤ 19 MiB 用一次性上传; 更大的走分片。分片接口无服务端状态, 客户端保存 ticket 和回执即可断点续传。带 sha256 可秒传。',
     items: [
-      { method: 'POST', path: '/api/v1/upload?path=/picgo&rename=1', scope: 'write', desc: '一次性上传: 原始 body + ?name= (推荐, Worker 不碰字节, 大小只受 CF 100 MB 请求体限制), 或 multipart 字段 file (可多个; 整个表单 ≤ 1 MiB, 更大的回 413, 请改用原始 body 或分片上传)', resp: '{"url":"...","node":Node} 或 {"files":[...]}',
+      { method: 'POST', path: '/api/v1/upload?path=/picgo&rename=1', scope: 'write', desc: '一次性上传: 原始 body + ?name= (推荐, Worker 不碰字节, ≤ 一片 19 MiB, 更大的回 413, 请用分片上传), 或 multipart 字段 file (可多个; 整个表单 ≤ 1 MiB, 更大的回 413, 请改用原始 body 或分片上传)', resp: '{"url":"...","node":Node} 或 {"files":[...]}',
         curl: 'curl -H "Authorization: Bearer $TOKEN" --data-binary @a.png "$BASE/api/v1/upload?path=/picgo&name=a.png"' },
       { method: 'POST', path: '/api/v1/uploads', scope: 'write', desc: '分片上传 1/3: 初始化', body: '{"path":"/video","name":"a.mp4","size":52428800,"sha256":"<hex>","overwrite":false}',
         resp: '{"done":false,"ticket":"...","chunkSize":19922944,"chunkCount":3} 或 {"done":true,"node":Node}' },
