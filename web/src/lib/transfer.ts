@@ -43,8 +43,12 @@ async function uploadSmall(file: File, dir: string, name: string, overwrite: boo
   }
 }
 
-/** 上传一个文件, 返回服务端建好的节点 (调用方直接插进列表, 不用重新列目录) */
-export async function uploadFile(file: File, dir: string, onProgress: (p: Progress) => void, opts: UploadOpts = {}, concurrency = 2): Promise<Node | null> {
+/**
+ * 上传一个文件, 返回服务端建好的节点 (调用方直接插进列表, 不用重新列目录)。
+ * 分片默认 4 路并发: 线上 100 MiB 实测 1 / 2 / 4 / 6 路约 92 / 160 / 256 / 345 Mbit/s (#25, Actions 机房),
+ * 各片分散到多个 Bot 和频道, 不会撞单频道 20 条/分的限流
+ */
+export async function uploadFile(file: File, dir: string, onProgress: (p: Progress) => void, opts: UploadOpts = {}, concurrency = 4): Promise<Node | null> {
   const name = opts.name ?? file.name;
   const key = `hxd_up:${dir}:${name}:${file.size}:${file.lastModified}`;
   let state = JSON.parse(localStorage.getItem(key) ?? 'null') as State | null;
@@ -169,7 +173,8 @@ const FIRST_FLUSH = 2 * 1024 ** 3;
 export async function download(url: string, name: string, size: number, onProgress: (r: number) => void): Promise<void> {
   if (__DEMO__) return demoDownload(url, name);
   const picker = (window as unknown as { showSaveFilePicker?: SavePicker }).showSaveFilePicker;
-  const big = size > 400 * 1024 * 1024;
+  // 超过 3 片 (约 57 MiB) 就走并行分段 (要选保存位置); 小文件交给浏览器普通下载, 服务端一个响应拼完 (#25)
+  const big = size > 3 * SEG;
   if (!picker || !big) {
     const a = document.createElement('a');
     a.href = url + (url.includes('?') ? '&' : '?') + 'download=1';
