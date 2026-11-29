@@ -1,12 +1,18 @@
-import json, math, glob, os
+import json, math, glob, os, re
 from lib import *
 
 # 数据: docs/bench/<日期>.json 是 Actions 上的一轮 (带 CF GraphQL 统计和页面加载),
 # docs/bench/<日期>-local.json 是同一天在作者本机去掉代理后跑的一轮 (只有客户端数据)。2026-11-25 那轮已归档到 docs/history/
-MAIN = sorted(f for f in glob.glob('docs/bench/20*.json') if not f.endswith('-local.json'))[-1]
+# 同一天多轮: <日期>-r<N>.json, N 越大越新
+def _round(f):
+    m = re.match(r'(\d{4}-\d\d-\d\d)(?:-r(\d+))?\.json$', os.path.basename(f))
+    return (m.group(1), int(m.group(2) or 0)) if m else None
+MAIN = max((f for f in glob.glob('docs/bench/20*.json') if _round(f)), key=_round)
 DATE = os.path.basename(MAIN)[:10]
 d = json.load(open(MAIN))
-LOCAL = MAIN.replace('.json', '-local.json')
+LOCAL = f'docs/bench/{DATE}-local.json'
+# 线上部署的存储集群 (#25 实测时)
+CLUSTER = '8 个 Bot、4 个频道'
 loc = json.load(open(LOCAL)) if os.path.exists(LOCAL) else None
 OLD = json.load(open('docs/bench/2026-11-25.json'))
 PH = {p['key']: p for p in d['phases']}
@@ -35,7 +41,7 @@ ops = [
 ]
 W, H = 960, 600
 b = [T(40, 50, '线上实测: 每个接口的开销', 24, TXT, bold=True),
-     T(40, 78, f'{DATE}, GitHub Actions 直连 (无代理), Workers Free, 单 Bot 单频道, 共 {sum(p["requests"] for p in d["phases"])} 次请求。CPU 来自 CF GraphQL, 按分钟对齐。', 13, SUB, maxw=900)]
+     T(40, 78, f'{DATE}, GitHub Actions 直连 (无代理), Workers Free, {CLUSTER}, 共 {sum(p["requests"] for p in d["phases"])} 次请求。CPU 来自 CF GraphQL, 按分钟对齐。', 13, SUB, maxw=900)]
 x0, y0, rh = 40, 130, 46
 cols = [(x0, '接口'), (230, '客户端耗时 p50'), (470, 'Worker CPU p50 / p99'), (800, 'D1 行 读 / 写')]
 for x, s in cols: b.append(T(x, y0 - 14, s, 13, MUTED, bold=True))
@@ -198,4 +204,43 @@ for i, (n, v, lim, ls) in enumerate(rws):
     b.append(T(810, y + 17, f'{v:,.0f} / {ls}' if lim > 1 else ls, 12, MUTED))
 b.append(T(40, 345, f'按 Actions 实测吞吐, 单连接传完要: 下载 {D * 1024 / dn_s / 3600:.1f} 小时, 上传 {U * 1024 / up_s / 3600:.1f} 小时; 额度方面下载看请求数, 小文件上传看 D1 写入。', 12.5, SUB, maxw=900))
 write('bench-budget', W3, H3, b, '日常场景的日用量')
+
+# ---------- 图 5: 大文件并发 (bench-big.mjs) ----------
+bg = d.get('big')
+if bg:
+    BP = {p['key']: p for p in bg['phases'] if 'key' in p}
+    MiB = bg['size'] // (1024 * 1024)
+    W5, H5 = 960, 600
+    b = [T(40, 50, f'大文件 {MiB} MiB: 并发越多越快, 每个请求的 CPU 不变', 24, TXT, bold=True),
+         T(40, 78, f'{DATE}, Actions 直连, {CLUSTER}。上传每片 19 MiB 一个请求, 各片轮转到不同 Bot 和频道; 下载按分片对齐的 Range 并行。', 13, SUB, maxw=900)]
+    def bars(ox, title, rows_, note):
+        o = [R(ox - 12, 100, 436, 330, CARD, STROKE, 12), T(ox + 4, 128, title, 15, TXT, bold=True),
+             T(ox + 4, 150, f'端到端吞吐 Mbit/s ({note})', 11.5, MUTED), T(ox + 412, 150, '每请求 CPU p99', 11.5, MUTED, 'end')]
+        vmax = max(v for _, v, _ in rows_ if v) or 1
+        for i, (name, v, cpu) in enumerate(rows_):
+            cy = 186 + i * 56
+            o.append(T(ox + 4, cy, name, 13, SUB))
+            bw = max(v / vmax * 230, 3)
+            o.append(R(ox + 4, cy + 10, round(bw, 1), 16, 'url(#gOr)' if i == len(rows_) - 1 else 'url(#gBl)', None, 4))
+            o.append(T(ox + 4 + bw + 8, cy + 23, f'{v:g}', 13, TXT, bold=True, mono=True))
+            if cpu is not None:
+                o.append(T(ox + 412, cy + 23, f'{cpu / 1000:.1f} ms', 12.5, OR if cpu > 10000 else GR, 'end', mono=True))
+        return o
+    up = [(f'{c} 路并发', BP[f'big_up_c{c}']['mbps'], BP[f'big_up_c{c}'].get('cpu_p99')) for c in (1, 2, 4, 6) if f'big_up_c{c}' in BP]
+    dn = [('单连接顺序续拉', BP['big_dl_seq']['mbps'], BP['big_dl_seq'].get('cpu_p99'))] if 'big_dl_seq' in BP else []
+    dn += [(f'{c} 路并行', BP[f'big_dl_par{c}']['mbps'], BP[f'big_dl_par{c}'].get('cpu_p99')) for c in (2, 4, 6) if f'big_dl_par{c}' in BP]
+    b += bars(52, '分片上传', up, '含 init / commit')
+    b += bars(512, '完整下载', dn, '新上传的文件, 冷读')
+    yb = 470
+    if up and dn:
+        b.append(T(40, yb, f'上传 1 → {up[-1][0]}: {up[0][1]:g} → {up[-1][1]:g} Mbit/s (×{up[-1][1] / up[0][1]:.1f}); 下载 单连接 → {dn[-1][0]}: {dn[0][1]:g} → {dn[-1][1]:g} Mbit/s (×{dn[-1][1] / dn[0][1]:.1f})。', 13, TXT, maxw=900))
+    bl = d.get('baseline', {})
+    if bl.get('cf_up', {}).get('mbps'):
+        b.append(T(40, yb + 26, f'同一台机器的网络基线: 直连 CF 测速上传 {bl["cf_up"]["mbps"] * 8.39:.0f} Mbit/s, 下载 {bl["cf_down"]["mbps"] * 8.39:.0f} Mbit/s, telegram.org 下载 {bl["tg_down"]["mbps"] * 8.39:.0f} Mbit/s。', 12.5, SUB, maxw=900))
+    raw = BP.get('big_raw95')
+    if raw:
+        b.append(T(40, yb + 50, f'一次性上传 95 MB (一个请求里服务端切成 5 片): {raw["mbps"]:g} Mbit/s, CPU {raw.get("cpu_p99", 0) / 1000:.0f} ms; 大文件请用分片上传 (每请求 CPU 1~5 ms)。', 12.5, SUB, maxw=900))
+    b.append(T(40, yb + 74, 'CPU 来自 CF GraphQL, 按阶段所在分钟取各分钟 p99 的最大值。Free 计划每请求 10 ms, 超过的标橙。', 12, MUTED, maxw=900))
+    write('bench-big', W5, H5, b, '大文件并发上传与并行下载')
+
 print(WARN, round(req), round(reads), round(writes))

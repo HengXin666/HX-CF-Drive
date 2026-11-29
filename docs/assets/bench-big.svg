@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="600" viewBox="0 0 960 600" role="img" aria-label="大文件并发上传与并行下载">
+<title>大文件并发上传与并行下载</title>
+<style>text{font-family:-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;} .m{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Noto Sans Mono CJK SC', monospace;}</style>
+<defs><marker id="aadbac7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#adbac7"/></marker><marker id="af38020" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#f38020"/></marker><marker id="a2aabee" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2aabee"/></marker><marker id="a7c8cff" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7c8cff"/></marker><marker id="a57ab5a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#57ab5a"/></marker><marker id="a768390" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#768390"/></marker>
+<linearGradient id="gOr" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#f38020"/><stop offset="1" stop-color="#f6a04d"/></linearGradient>
+<linearGradient id="gBl" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#2aabee"/><stop offset="1" stop-color="#7c8cff"/></linearGradient>
+</defs>
+<rect width="960" height="600" rx="16" fill="#22272e"/>
+<text x="40" y="50" font-size="24" fill="#e6edf3" text-anchor="start" font-weight="600">大文件 100 MiB: 并发越多越快, 每个请求的 CPU 不变</text>
+<text x="40" y="78" font-size="13" fill="#adbac7" text-anchor="start">2026-11-29, Actions 直连, 8 个 Bot、4 个频道。上传每片 19 MiB 一个请求, 各片轮转到不同 Bot 和频道; 下载按分片对齐的 Range 并行。</text>
+<rect x="40" y="100" width="436" height="330" rx="12" fill="#2d333b" stroke="#444c56" stroke-width="1"/>
+<text x="56" y="128" font-size="15" fill="#e6edf3" text-anchor="start" font-weight="600">分片上传</text>
+<text x="56" y="150" font-size="11.5" fill="#768390" text-anchor="start">端到端吞吐 Mbit/s (含 init / commit)</text>
+<text x="464" y="150" font-size="11.5" fill="#768390" text-anchor="end">每请求 CPU p99</text>
+<text x="56" y="186" font-size="13" fill="#adbac7" text-anchor="start">1 路并发</text>
+<rect x="56" y="196" width="50.7" height="16" rx="4" fill="url(#gBl)"/>
+<text x="114.68347867075182" y="209" font-size="13" fill="#e6edf3" text-anchor="start" font-weight="600" class="m">93.5</text>
+<text x="464" y="209" font-size="12.5" fill="#57ab5a" text-anchor="end" class="m">4.2 ms</text>
+<text x="56" y="242" font-size="13" fill="#adbac7" text-anchor="start">2 路并发</text>
+<rect x="56" y="252" width="112.3" height="16" rx="4" fill="url(#gBl)"/>
+<text x="176.26255008248881" y="265" font-size="13" fill="#e6edf3" text-anchor="start" font-weight="600" class="m">207.1</text>
+<text x="464" y="265" font-size="12.5" fill="#57ab5a" text-anchor="end" class="m">3.8 ms</text>
+<text x="56" y="298" font-size="13" fill="#adbac7" text-anchor="start">4 路并发</text>
+<rect x="56" y="308" width="154.7" height="16" rx="4" fill="url(#gBl)"/>
+<text x="218.7065755361772" y="321" font-size="13" fill="#e6edf3" text-anchor="start" font-weight="600" class="m">285.4</text>
+<text x="464" y="321" font-size="12.5" fill="#57ab5a" text-anchor="end" class="m">4.0 ms</text>
+<text x="56" y="354" font-size="13" fill="#adbac7" text-anchor="start">6 路并发</text>
+<rect x="56" y="364" width="230.0" height="16" rx="4" fill="url(#gOr)"/>
+<text x="294.0" y="377" font-size="13" fill="#e6edf3" text-anchor="start" font-weight="600" class="m">424.3</text>
+<text x="464" y="377" font-size="12.5" fill="#57ab5a" text-anchor="end" class="m">4.5 ms</text>
+<rect x="500" y="100" width="436" height="330" rx="12" fill="#2d333b" stroke="#444c56" stroke-width="1"/>
+<text x="516" y="128" font-size="15" fill="#e6edf3" text-anchor="start" font-weight="600">完整下载</text>
+<text x="516" y="150" font-size="11.5" fill="#768390" text-anchor="start">端到端吞吐 Mbit/s (新上传的文件, 冷读)</text>
+<text x="924" y="150" font-size="11.5" fill="#768390" text-anchor="end">每请求 CPU p99</text>
+<text x="516" y="186" font-size="13" fill="#adbac7" text-anchor="start">单连接顺序续拉</text>
+<rect x="516" y="196" width="44.3" height="16" rx="4" fill="url(#gBl)"/>
+<text x="568.3066476054324" y="209" font-size="13" fill="#e6edf3" text-anchor="start" font-weight="600" class="m">53.9</text>
+<text x="924" y="209" font-size="12.5" fill="#57ab5a" text-anchor="end" class="m">4.9 ms</text>
+<text x="516" y="242" font-size="13" fill="#adbac7" text-anchor="start">2 路并行</text>
+<rect x="516" y="252" width="81.3" height="16" rx="4" fill="url(#gBl)"/>
+<text x="605.2973552537527" y="265" font-size="13" fill="#e6edf3" text-anchor="start" font-weight="600" class="m">98.9</text>
+<text x="924" y="265" font-size="12.5" fill="#57ab5a" text-anchor="end" class="m">5.4 ms</text>
+<text x="516" y="298" font-size="13" fill="#adbac7" text-anchor="start">4 路并行</text>
+<rect x="516" y="308" width="124.0" height="16" rx="4" fill="url(#gBl)"/>
+<text x="647.9599714081487" y="321" font-size="13" fill="#e6edf3" text-anchor="start" font-weight="600" class="m">150.8</text>
+<text x="924" y="321" font-size="12.5" fill="#57ab5a" text-anchor="end" class="m">4.8 ms</text>
+<text x="516" y="354" font-size="13" fill="#adbac7" text-anchor="start">6 路并行</text>
+<rect x="516" y="364" width="230.0" height="16" rx="4" fill="url(#gOr)"/>
+<text x="754.0" y="377" font-size="13" fill="#e6edf3" text-anchor="start" font-weight="600" class="m">279.8</text>
+<text x="924" y="377" font-size="12.5" fill="#57ab5a" text-anchor="end" class="m">5.2 ms</text>
+<text x="40" y="470" font-size="13" fill="#e6edf3" text-anchor="start">上传 1 → 6 路并发: 93.5 → 424.3 Mbit/s (×4.5); 下载 单连接 → 6 路并行: 53.9 → 279.8 Mbit/s (×5.2)。</text>
+<text x="40" y="496" font-size="12.5" fill="#adbac7" text-anchor="start">同一台机器的网络基线: 直连 CF 测速上传 355 Mbit/s, 下载 611 Mbit/s, telegram.org 下载 61 Mbit/s。</text>
+<text x="40" y="520" font-size="12.5" fill="#adbac7" text-anchor="start">一次性上传 95 MB (一个请求里服务端切成 5 片): 154.1 Mbit/s, CPU 112 ms; 大文件请用分片上传 (每请求 CPU 1~5 ms)。</text>
+<text x="40" y="544" font-size="12" fill="#768390" text-anchor="start">CPU 来自 CF GraphQL, 按阶段所在分钟取各分钟 p99 的最大值。Free 计划每请求 10 ms, 超过的标橙。</text>
+</svg>

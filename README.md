@@ -184,22 +184,24 @@ node scripts/e2e.mjs             # 端到端冒烟
 
 ## 📊 实测
 
-2026-11-29 线上实测 (Workers Free, 单 Bot 单频道)。主数据在 GitHub Actions 上跑 (机房直连, 无代理), 另在作者本机去掉代理再跑一轮作为第二数据点; 每轮同时测同一台机器直连 speed.cloudflare.com 和 telegram.org 的速度作基线。CPU 和 D1 行数来自 Cloudflare GraphQL, 不是推算。
+2026-11-29 线上实测 (Workers Free, 8 个 Bot、4 个频道)。主数据在 GitHub Actions 上跑 (机房直连, 无代理), 另在作者本机去掉代理再跑一轮作为第二数据点; 每轮同时测同一台机器直连 speed.cloudflare.com 和 telegram.org 的速度作基线。CPU 和 D1 行数来自 Cloudflare GraphQL, 不是推算。
 
 <p align="center"><img src="docs/assets/bench-speed.svg" width="100%" alt="吞吐与页面加载"></p>
 <p align="center"><img src="docs/assets/bench-ops.svg" width="100%" alt="每个接口的开销"></p>
+<p align="center"><img src="docs/assets/bench-big.svg" width="100%" alt="大文件并发上传与并行下载"></p>
 <p align="center"><img src="docs/assets/bench-scale.svg" width="100%" alt="读写量与额度"></p>
 
-| | Actions (基线 CF ↑101.9 / ↓181.4 MB/s) | 本机直连 (基线 CF ↑5.8 / ↓3.4 MB/s) |
+| | Actions (基线 CF ↑42.3 / ↓72.8 MB/s) | 本机直连 (基线 CF ↑5.8 / ↓3.4 MB/s) |
 | --- | --- | --- |
-| 上传 40 MB (分片) | 7.4 MB/s | 0.74 MB/s |
-| 下载 40 MB | 22 MB/s 平均, 热请求约 49 MB/s | 4.9 MB/s |
+| 上传 40 MB (分片) | 9.0 MB/s | 0.74 MB/s |
+| 下载 40 MB | 25.5 MB/s 平均 | 4.9 MB/s |
 | 元数据接口 p50 | 55 到 78 ms | 600 到 820 ms |
 | 页面首次 / 重复 LCP | CF 对机房无头浏览器质询, 未测得 | 首页 1.6 s / 0.29 s, 文件页 2.0 s / 0.96 s |
 
 - 下载单次热请求约 49 MB/s (这轮 CF 基线 181 MB/s, 只到约 1/4; 上一轮基线 68 MB/s 时约 2/3, 推测服务侧单连接上限在 50 MB/s 左右), 第一次冷请求约 5 s (getFile + 从 TG 拉片)。上传是客户端 → Worker → TG 串行, Worker 到 TG 约 10 MB/s, 单连接上传在 7 到 10 MB/s 封顶 (基线 102 MB/s 时也只有 7.4)。
-- 每个请求 CPU 中位数 1 到 5 ms, p99 都在 Free 计划 10 ms 以内 (#25: 一次性上传 p50 14.7 → 5.2 ms、p99 25 → 10 ms, 完整下载 11.3 → 4.1 ms; 和文件大小、链路快慢无关, 新 isolate 的首次执行开销在启动时预热掉); D1 只在元数据操作时读写, R2 为 0。
-- 额度: 下载先见底的是 Workers 请求数 (平均 20 MB 文件约 1.9 TB/天), 大量小文件上传先见底的是 D1 写入 (约 1.6 万个/天)。单 Bot 单频道约 20 条/分会被 TG 限流, 量大请加 Bot 和频道。
+- 大文件 100 MiB (Actions): 分片上传 1 / 2 / 4 / 6 路并发 94 / 207 / 285 / 424 Mbit/s; 下载单连接 54 Mbit/s, 按分片 6 路并行 280 Mbit/s; 每个请求 CPU 都在 2~6 ms。各片轮转到不同 Bot 和频道, 不撞 TG 单频道 20 条/分; web 客户端上传默认 4 路, 超过 3 片的下载 4 路并行。
+- 每个请求 CPU 中位数 1 到 6 ms, p99 都在 Free 计划 10 ms 以内 (#25: 一次性上传 p50 14.7 → 5.2 ms、p99 25 → 10 ms, 完整下载 11.3 → 4.1 ms; 和文件大小、链路快慢无关, 新 isolate 的首次执行开销在启动时预热掉); D1 只在元数据操作时读写, R2 为 0。
+- 额度: 下载先见底的是 Workers 请求数 (平均 20 MB 文件约 1.9 TB/天), 大量小文件上传先见底的是 D1 写入 (约 1.6 万个/天)。TG 每个 Bot 在每个频道约 20 条/分, 大文件的片会轮转到所有活跃频道, 量大请加 Bot 和频道。
 
 完整报告, 代理处理方式和外推模型见 [docs/BENCHMARK.md](docs/BENCHMARK.md)。
 
@@ -286,6 +288,6 @@ node scripts/e2e.mjs             # 端到端冒烟
 - 回收站默认保留 `TRASH_DAYS` (7) 天, 也可以 `POST /api/v1/fs/purge` 立即彻底删除, 或 `POST /api/v1/fs/trash/empty` 清空。
 - 秒传只认自己或管理员登记的哈希, 受限令牌秒传管理员的文件还要求文件在自己根目录下有引用。服务端不重算哈希, 哈希由上传者自己负责。
 - TG 删除有 48 小时窗口, 回收站默认 7 天: 走回收站的文件, 字节基本都会留在频道里 (只删 D1 记录)。要真删, 删除后立即 `POST /api/v1/fs/purge`。
-- 一次性上传 (`POST /api/v1/upload`) 一个请求做完全部步骤, CPU p50 5.2 ms、p99 约 10 ms, 和文件大小无关; 新 isolate 上 multipart 偶尔 10~14 ms。大量上传对 CPU 敏感时可用原始 body 或分片上传 (每请求 1~4 ms)。multipart 表单和 MCP `upload` 限 1 MiB (见 [docs/BENCHMARK.md](docs/BENCHMARK.md) 与 #25)。
+- 一次性上传 (`POST /api/v1/upload`) 一个请求做完全部步骤, CPU p50 5.4 ms、p99 7.4 ms, 一片 (19 MiB) 以内和文件大小无关; 新 isolate 上 multipart 偶尔 10~14 ms。超过一片 (19 MiB) 的一次性上传 / WebDAV PUT 要在 Worker 里按片切字节, 约 1.2 ms/MB (95 MB 实测 112 ms), 大文件请用分片上传 (每请求 1~5 ms)。multipart 表单和 MCP `upload` 限 1 MiB (见 [docs/BENCHMARK.md](docs/BENCHMARK.md) 与 #25)。
 
 </details>
