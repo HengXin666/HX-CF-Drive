@@ -1,6 +1,8 @@
 # D1 元数据每日备份 (#25 review P1)。文件内容在 TG, 哪个文件对应哪些 TG 消息只记在 D1 里: D1 丢了文件就找不回来。
 # 用 wrangler d1 export 在 Actions 上导出 (走 CF API, 不占 Worker CPU), 存三份:
 #   1. Actions 产物 d1-backup (保留 90 天)
+# 三份都是用 secrets.BACKUP_PASSPHRASE 加密 (openssl AES-256-CBC, PBKDF2) 后的同一个文件, 没设这个 secret 就失败:
+# 公开仓库的 Actions 产物任何登录 GitHub 的人都能下载; 网盘里根目录令牌也读得到; 导出里有文件名, 分享和令牌哈希, Bot token
 #   2. 网盘里的 /.hx-backup/d1-<时间>.sql.gz (只留最近 KEEP 份; 进了 TG 频道且被 D1 引用, 不会被孤儿清扫删掉)
 #   3. 设了仓库变量 BACKUP_CHAT_ID 时, 用第一个 Bot 发到这个 TG 聊天 (和 D1 完全独立, D1 整个丢了也能从 TG 里拿到)。
 #      Bot 必须是该群 / 频道的成员 (频道要设为管理员); 发给个人要先私聊过 Bot。不要用存储频道 (会被孤儿清扫删掉)
@@ -43,16 +45,27 @@ jobs:
           echo "file=$name.gz" >> "$GITHUB_OUTPUT"
           echo "rows=$rows" >> "$GITHUB_OUTPUT"
           echo "### D1 备份: $name.gz, $(stat -c%s "$name.gz") 字节, $rows 条 INSERT" >> "$GITHUB_STEP_SUMMARY"
+      - name: 加密
+        id: enc
+        env:
+          PASS: ${{ secrets.BACKUP_PASSPHRASE }}
+          FILE: ${{ steps.dump.outputs.file }}
+        run: |
+          set -euo pipefail
+          [ -n "$PASS" ] || { echo "::error::缺少 secrets.BACKUP_PASSPHRASE (备份要加密后才能放进公开仓库的产物和网盘)"; rm -f "$FILE"; exit 1; }
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:PASS -in "$FILE" -out "$FILE.enc"
+          rm -f "$FILE"
+          echo "file=$FILE.enc" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: d1-backup
-          path: ${{ steps.dump.outputs.file }}
+          path: ${{ steps.enc.outputs.file }}
           retention-days: 90
       - name: 存进网盘 /.hx-backup
         env:
           BASE: ${{ vars.PUBLIC_URL }}
           ADMIN: ${{ secrets.ADMIN_TOKEN }}
-          FILE: ${{ steps.dump.outputs.file }}
+          FILE: ${{ steps.enc.outputs.file }}
           KEEP: ${{ vars.BACKUP_KEEP || '30' }}
         run: |
           [ -n "$BASE" ] || { echo "::warning::没有 vars.PUBLIC_URL, 跳过"; exit 0; }
@@ -62,14 +75,14 @@ jobs:
         env:
           BOT_TOKENS: ${{ secrets.BOT_TOKENS }}
           CHAT: ${{ vars.BACKUP_CHAT_ID }}
-          FILE: ${{ steps.dump.outputs.file }}
+          FILE: ${{ steps.enc.outputs.file }}
           ROWS: ${{ steps.dump.outputs.rows }}
         run: |
           set -euo pipefail
           tok="${BOT_TOKENS%%,*}"
           [ -n "$tok" ] || { echo "::error::设了 BACKUP_CHAT_ID 但没有 secrets.BOT_TOKENS"; exit 1; }
           r=$(curl -sS --retry 3 -F "chat_id=$CHAT" -F "disable_notification=true" \
-            -F "caption=HX-CF-Drive D1 备份 $(basename "$FILE") · $ROWS 条记录 · 恢复见 docs/DEPLOY.md" \
+            -F "caption=HX-CF-Drive D1 备份 (已加密) $(basename "$FILE") · $ROWS 条记录 · 恢复见 docs/DEPLOY.md" \
             -F "document=@$FILE" "https://api.telegram.org/bot$tok/sendDocument")
           echo "$r" | jq -e '.ok' > /dev/null || { echo "::error::TG 发送失败: $(echo "$r" | jq -c '{error_code, description}')"; exit 1; }
           echo "已发到 TG 聊天 $CHAT" >> "$GITHUB_STEP_SUMMARY"

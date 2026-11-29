@@ -255,12 +255,12 @@ npx wrangler rollback  # 回滚到上一个版本
 
 目录树和 "哪个文件在哪些 TG 消息里" 只记在 D1 里, 是唯一不可再生的数据: D1 丢了, 文件内容虽然还在 TG, 但没法还原。
 
-**自动备份** (`.github/workflows/backup.yml`, 每天北京时间 03:30, 也可在 Actions 页手动运行): 在 Actions 上用 `wrangler d1 export` 导出 (走 CF API, 不占 Worker CPU), gzip 后存三份:
+**自动备份** (`.github/workflows/backup.yml`, 每天北京时间 03:30, 也可在 Actions 页手动运行): 在 Actions 上用 `wrangler d1 export` 导出 (走 CF API, 不占 Worker CPU), gzip 后用仓库 Secret `BACKUP_PASSPHRASE` 加密 (openssl AES-256-CBC + PBKDF2), 存三份。必须先设这个 Secret, 没有就失败: 公开仓库的 Actions 产物任何登录 GitHub 的人都能下载, 导出里有文件名、分享和令牌哈希、Bot token。口令自己另存一份 (GitHub Secret 设了之后读不回来), 丢了备份就解不开:
 
 | 位置 | 保留 | 说明 |
 | --- | --- | --- |
 | Actions 产物 `d1-backup` | 90 天 | 每次运行一份 |
-| 网盘 `/.hx-backup/d1-<时间>.sql.gz` | 最近 30 份 (变量 `BACKUP_KEEP`) | 方便下载; 但它的位置也记在 D1 里, 不能单独应对 D1 整个丢失 |
+| 网盘 `/.hx-backup/d1-<时间>.sql.gz.enc` | 最近 30 份 (变量 `BACKUP_KEEP`) | 方便下载; 但它的位置也记在 D1 里, 不能单独应对 D1 整个丢失 |
 | TG 聊天 (变量 `BACKUP_CHAT_ID`, 可选, 推荐) | 永久 | 和 D1 完全独立。第一个 Bot (`BOT_TOKENS` 的第一个) 必须在这个群 / 频道里 (频道要设为管理员), 或者你先私聊过它 (填你的用户 id)。**不要填存储频道**, 不被引用的消息会被孤儿清扫删掉 |
 
 另外 D1 自带 Time Travel, 可以把库回滚到最近 7 天 (Free) / 30 天 (Paid) 内的任意时间点: `npx wrangler d1 time-travel restore hx-cf-drive --timestamp=<UNIX 时间戳>`。
@@ -268,6 +268,7 @@ npx wrangler rollback  # 回滚到上一个版本
 **恢复** (例如误删了库, 或要迁到新库):
 
 ```bash
+openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in d1-20261129-1930.sql.gz.enc -out d1-20261129-1930.sql.gz  # 输入 BACKUP_PASSPHRASE
 gunzip d1-20261129-1930.sql.gz
 # 恢复到一个新建的空库 (库名和 wrangler.toml / 变量 D1_NAME 一致; 旧库还在时先删掉或改名)
 npx wrangler d1 create hx-cf-drive

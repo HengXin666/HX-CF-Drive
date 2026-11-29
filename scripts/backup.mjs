@@ -1,4 +1,4 @@
-// D1 元数据备份上传 (#25 review P1): 把 wrangler d1 export 的 .sql.gz 作为普通文件存进网盘 /.hx-backup, 只留最近 KEEP 份。
+// D1 元数据备份上传 (#25 review P1): 把 wrangler d1 export 的 .sql.gz.enc (已加密) 作为普通文件存进网盘 /.hx-backup, 只留最近 KEEP 份。
 // 由 .github/workflows/backup.yml 调用; 本地: BASE=... ADMIN=... FILE=d1.sql.gz node scripts/backup.mjs
 // 文件进了 TG 频道且被 D1 引用, 不会被孤儿清扫删掉; D1 整个丢了时, 用 Actions 产物或 BACKUP_CHAT_ID 那份恢复 (见 docs/DEPLOY.md)。
 // 用 curl 发请求 (CF Bot Fight Mode 会拦 Node fetch 的 TLS 指纹)。
@@ -55,7 +55,7 @@ if (!init.done) {
 
 // 只留最近 KEEP 份 (文件名带时间, 按名字排序即按时间), 多的移进回收站 (7 天后由维护任务彻底删除)
 const list = await curl('GET', `/fs/list?path=${encodeURIComponent(DIR)}`);
-const files = list.children.filter((c) => c.kind === 'file' && /^d1-.*\.sql\.gz$/.test(c.name)).sort((a, b) => a.name.localeCompare(b.name));
+const files = list.children.filter((c) => c.kind === 'file' && /^d1-.*\.sql\.gz(\.enc)?$/.test(c.name)).sort((a, b) => a.name.localeCompare(b.name));
 const old = files.slice(0, Math.max(0, files.length - KEEP));
 for (const f of old) await curl('POST', '/fs/delete', { json: { id: f.id } });
 console.log(JSON.stringify({ uploaded: { id: node.id, name, size: buf.length, sha256 }, kept: files.length - old.length, removed: old.map((f) => f.name) }));
