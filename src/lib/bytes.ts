@@ -7,7 +7,8 @@
  */
 import { HttpError } from './util';
 
-export const BLOCK = 4 << 20;
+// 块大小对 CPU 没影响 (线上 60 MB: 4 MiB 块 76 ms, 95 MB: 1 MiB 块 112 ms, 都约 1.2 ms/MB, 花在字节进出 JS 的拷贝上), 取小的省内存 (#25)
+export const BLOCK = 1 << 20;
 
 /** 请求体 (客户端那一侧) 读失败或比声明的短: 是客户端的问题, 不能算到 Bot 头上 */
 export class BodyError extends Error {}
