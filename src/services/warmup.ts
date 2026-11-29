@@ -66,8 +66,12 @@ function fakeDb(): D1Database {
   } as unknown as D1Database;
 }
 
-/** 假的 Telegram。全局作用域里走不到真正发送 (建管道就停了), 这里只兜底 getFile 一类 JSON 调用 */
+/** 假的 Telegram: getFile 一类 JSON 调用, 和下载文件 (响应体是 JS 的 ReadableStream, 全局作用域允许) */
 async function fakeTg(input: string): Promise<Response> {
+  if (input.includes('/file/bot')) {
+    const body = new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new Uint8Array([1])); c.close(); } });
+    return { ok: true, status: 206, headers: new Headers({ 'Content-Length': '1' }), body } as unknown as Response;
+  }
   const result = input.includes('/getFile') ? { file_path: 'documents/w.bin' } : true;
   return { ok: true, status: 200, headers: new Headers(), json: async () => ({ ok: true, result }) } as unknown as Response;
 }

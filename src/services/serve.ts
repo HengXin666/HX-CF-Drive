@@ -7,7 +7,7 @@
 import type { Env } from '../env';
 import { num } from '../env';
 import { allBots, type BotRow, cachedPath, fetchChunkRange, markDead, primePath, rebindFileId, storePath, TgFatal, usableBots } from '../drivers/tg';
-import { mapToChunks, parseRange, type ByteRange } from '../lib/range';
+import { clampRange, mapToChunks, parseRange, type ByteRange } from '../lib/range';
 import type { NodeRow } from '../lib/tree';
 import { lengthStream } from '../lib/rt';
 import { HttpError, now } from '../lib/util';
@@ -162,7 +162,10 @@ export async function serveNode(env: Env, node: NodeRow, req: Request, opt: Serv
 
   // 清单和 Bot 列表互不依赖, 冷 isolate 时并行查, 少一个串行的 D1 往返 (HEAD 用不到 Bot 列表, 不查)
   const [blob, bots] = await Promise.all([loadBlob(env, node.blob_id), req.method === 'HEAD' ? null : allBots(env)]);
-  const want = range ?? { start: 0, end: blob.size - 1 };
+  // 开放式 Range (bytes=N-, 播放器和续传下载器的写法) 只回到所在分片的末尾: 单片的响应直接把 TG 的响应体交出去 (见下面),
+  // 字节不经过本 isolate, CPU 和片大小无关; 客户端拿到 206 会从 Content-Range 的末尾接着要 (#25)
+  const openEnded = !!range && !!rangeHeader && /^bytes=\d+-\s*$/.test(rangeHeader.trim());
+  const want = !range ? { start: 0, end: blob.size - 1 } : openEnded ? clampRange(range, blob.chunkSize, 1) : range;
   // 分段清单: 一次响应最多拼 budget 片, 只读这些片所在的段
   const firstIdx = Math.floor(want.start / blob.chunkSize);
   await ensureParts(env, blob, firstIdx, Math.min(firstIdx + budget, Math.floor(want.end / blob.chunkSize)));
@@ -185,7 +188,15 @@ export async function serveNode(env: Env, node: NodeRow, req: Request, opt: Serv
     const p = storePath(origin, first.b, first.f, path);
     opt.waitUntil ? opt.waitUntil(p) : p.catch(() => {});
   } : undefined;
-  const body = await tgStream(env, blob, r, bots ?? (await allBots(env)), opt.waitUntil, onFirstPath);
+  const all = bots ?? (await allBots(env));
+  const slices = mapToChunks(r, blob.chunkSize);
+  if (slices.length === 1 && !useCache) {
+    // 只涉及一片: 直接返回 TG 的响应体。workerd 对 "把 fetch 的响应体原样返回" 走原生直通, 字节不进 JS,
+    // 处理器返回后也不再占本请求的 CPU; 以前经 FixedLengthStream + pipeTo 中转, 19 MiB 一片约多 2 ms (#25 线上实测)
+    const s = slices[0];
+    return new Response(await openChunk(env, all, blob, s.idx, s.from, s.to, onFirstPath), { status, headers });
+  }
+  const body = await tgStream(env, blob, r, all, opt.waitUntil, onFirstPath);
   if (useCache && status === 200) {
     const [a, b] = body.tee();
     const put = caches.default.put(cacheKey, new Response(b, { headers: { ...headers, 'Cache-Control': 'public, max-age=86400' } }));
