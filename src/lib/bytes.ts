@@ -48,8 +48,11 @@ export class ByteReader {
     this.carry = m;
   }
 
-  /** 读恰好 n 字节; 流提前结束时返回读到的部分 (调用方检查长度)。读失败抛 BodyError */
-  async read(n: number): Promise<Uint8Array> {
+  /**
+   * 读恰好 n 字节; 流提前结束时返回读到的部分 (调用方检查长度)。读失败抛 BodyError。
+   * into: 可复用的缓冲区 (≥ n 字节, 没被转移走), 省掉每块新分配 1 MiB (大文件时触发频繁 GC, #25)
+   */
+  async read(n: number, into?: ArrayBuffer | null): Promise<Uint8Array> {
     if (n <= 0) return new Uint8Array(0);
     // 残留够用: 直接给视图, 不复制
     if (this.carry && this.carry.length >= n) {
@@ -57,7 +60,7 @@ export class ByteReader {
       this.carry = this.carry.length > n ? this.carry.subarray(n) : null;
       return out;
     }
-    let buf = new ArrayBuffer(n);
+    let buf = into && into.byteLength >= n ? into : new ArrayBuffer(n);
     let off = 0;
     if (this.carry) {
       new Uint8Array(buf).set(this.carry);
@@ -99,11 +102,16 @@ export class ByteReader {
  */
 export async function pumpBytes(src: ByteReader, n: number, w: WritableStreamDefaultWriter<Uint8Array>, block = BLOCK): Promise<void> {
   let left = n;
+  // 一块写完 (write 的 Promise 落定 = 下游已经取走这块) 后缓冲区接着用来读下一块。
+  // 线上 95 MB 原始 body 每块新分配时 CPU 241 ms (#25): 每块 1 MiB 的外部内存逼着 V8 一次次 GC
+  let spare: ArrayBuffer | null = null;
   while (left > 0) {
     const want = Math.min(block, left);
-    const b = await src.read(want);
+    const b = await src.read(want, spare);
     if (b.length < want) throw new BodyError('body shorter than declared size');
     await w.write(b);
+    // 被转移 (detached) 的缓冲区 byteLength 为 0, 不能再用
+    spare = b.byteOffset === 0 && b.buffer.byteLength >= block ? (b.buffer as ArrayBuffer) : null;
     left -= want;
   }
 }
