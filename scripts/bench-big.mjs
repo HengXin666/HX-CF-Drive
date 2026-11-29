@@ -167,10 +167,13 @@ try {
   if (!process.env.BIG_NO_RAW) {
     await phase('big_raw95', '一次性上传 95 MB (POST /upload 原始 body, 服务端一个请求写 5 片)', async () => {
       const size = 95 * 1000 * 1000;
-      const { f } = makeFile('raw95.bin', size);
+      const { f, sha } = makeFile('raw95.bin', size);
       const r = await curl('POST', `${BASE}/api/v1/upload?path=${encodeURIComponent(P)}&name=raw95.bin`, { headers: ['Content-Type: application/octet-stream'], bodyFile: f });
       rmSync(f, { force: true });
-      return { size, status: r.status, requests: 1, ms: Math.round(r.ms), mbps: mbit(size, r.ms), body: r.text.slice(0, 80) };
+      // 服务端在一个请求里按块切成 5 片: 下回来核对内容 (不计时)
+      let ok = null;
+      try { const id = JSON.parse(r.text).data.node.id; ok = (await downloadPar(id, size, Number(process.env.CHUNK ?? 19922944), 6, sha)).ok; } catch (e) { ok = String(e.message ?? e).slice(0, 80); }
+      return { size, status: r.status, requests: 1, ms: Math.round(r.ms), mbps: mbit(size, r.ms), ok };
     });
   }
 } catch (e) {
