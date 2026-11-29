@@ -152,13 +152,17 @@ function resumeKey(url: string): string {
 }
 
 const MAX_TRIES = 8;
+/** 并行下载: 每段大小 (对齐服务端默认分片 19 MiB) 和同时进行的段数 */
+const SEG = 19922944;
+const PAR = 4;
+
 /** 第一次在 2 GiB 时提交, 之后每次翻倍: 额外的磁盘拷贝总量不超过文件大小的约 2 倍 */
 const FIRST_FLUSH = 2 * 1024 ** 3;
 
 /**
  * 下载。服务端单次响应只拼得下有限个分片 (Free 计划冷读约 456 MB), 超出部分 206 截断。
- * 支持 File System Access API 时按 Content-Range 一段段续拉写入本地; 否则交给浏览器普通下载。
- * - 每段失败自动重试, 指数退避 (1, 2, 4 ... 30 秒, 最多 8 次), 从已写入的位置继续
+ * 支持 File System Access API 时按分片对齐的 Range 并行拉 (4 段同时), 按顺序写入本地; 否则交给浏览器普通下载。
+ * - 每段失败自动重试, 指数退避 (1, 2, 4 ... 30 秒, 最多 8 次)
  * - 写入按几何间隔提交到磁盘; 最终失败或中断时 close() 保留已写部分, 进度存 IndexedDB
  * - 再次下载同一文件: ETag 没变就 keepExistingData + seek 接着写, 变了就从头开始
  */
@@ -207,43 +211,63 @@ export async function download(url: string, name: string, size: number, onProgre
     await out.seek(pos);
   };
 
-  try {
-    let tries = 0;
-    while (pos < size) {
+  let lastTag = '';
+  /** 拉 [from, from + SEG) 这一段, 失败按指数退避重试 */
+  const segment = async (from: number): Promise<Uint8Array<ArrayBuffer>> => {
+    const to = Math.min(size, from + SEG) - 1;
+    for (let tries = 0; ; tries++) {
       try {
-        const r = await fetch(url, { headers: { Range: `bytes=${pos}-`, ...(etag ? { 'If-Range': etag } : {}) } });
-        const tag = r.headers.get('ETag') ?? '';
-        if (r.status === 200 && pos > 0) {
-          // If-Range 不匹配: 文件内容变了, 从头开始
-          await out.close();
-          await delResume(key);
-          pos = 0; committed = 0; nextFlush = FIRST_FLUSH;
-          out = await h.createWritable({ keepExistingData: false });
-          etag = tag;
-          await r.body?.cancel();
-          continue;
-        }
-        if ((r.status !== 206 && r.status !== 200) || !r.body) throw new HttpStatus(r.status);
-        if (!etag) { etag = tag; await save(); }
-        const reader = r.body.getReader();
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          await out.write(value);
-          pos += value.length;
-          onProgress(pos / size);
-        }
-        tries = 0;
-        if (pos >= nextFlush && pos < size) {
-          await flush();
-          nextFlush = pos * 2;
-        }
+        const r = await fetch(url, { headers: { Range: `bytes=${from}-${to}`, ...(etag ? { 'If-Range': etag } : {}) } });
+        if (r.status === 200 && (from > 0 || to < size - 1)) { await r.body?.cancel(); throw new Changed(); }
+        if (r.status !== 206 && r.status !== 200) throw new HttpStatus(r.status);
+        lastTag = r.headers.get('ETag') ?? '';
+        const b = new Uint8Array(await r.arrayBuffer());
+        if (b.length !== to - from + 1) throw new Error(`段长度不对 ${b.length}`);
+        return b;
       } catch (e) {
         // 4xx (除 408/429) 重试也没用, 比如签名过期
-        if (e instanceof HttpStatus && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) throw e;
-        if (++tries > MAX_TRIES) throw e;
-        await sleep(Math.min(30, 2 ** (tries - 1)) * 1000);
-        // 已写入但没提交的部分照样有效: 可写流内容在 close 前都保留, pos 就是续拉位置
+        if (e instanceof Changed || (e instanceof HttpStatus && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429)) throw e;
+        if (tries >= MAX_TRIES) throw e;
+        await sleep(Math.min(30, 2 ** tries) * 1000);
+      }
+    }
+  };
+
+  try {
+    // 并行按段拉 (#25): 文件的各个 TG 分片在不同 Bot / 不同 TG 连接上, 单连接顺序续拉时服务端一次只拉一片 (预取下一片),
+    // 速度卡在单条 TG 连接上。这里同时开 PAR 个 Range 请求, 每段对齐一片, 按顺序写盘 (内存里最多 PAR 段)。
+    // 第一段单独拉, 拿到 ETag 后后面的段都带 If-Range: 内容变了服务端回 200, 从头开始
+    for (;;) {
+      try {
+        const window: Promise<Uint8Array<ArrayBuffer>>[] = [];
+        let next = pos;
+        const more = () => {
+          while (window.length < (etag ? PAR : 1) && next < size) {
+            const p = segment(next);
+            p.catch(() => {}); // 轮到它时再抛, 前面一段失败时它的拒绝不算未处理
+            window.push(p);
+            next += SEG;
+          }
+        };
+        more();
+        while (window.length) {
+          const b = await window.shift()!;
+          if (!etag) { etag = lastTag; await save(); }
+          await out.write(b);
+          pos += b.length;
+          onProgress(pos / size);
+          if (pos >= nextFlush && pos < size) { await flush(); nextFlush = pos * 2; }
+          more();
+        }
+        break;
+      } catch (e) {
+        if (!(e instanceof Changed)) throw e;
+        // If-Range 不匹配: 文件内容变了, 从头开始
+        await out.close();
+        await delResume(key);
+        pos = 0; committed = 0; nextFlush = FIRST_FLUSH;
+        out = await h.createWritable({ keepExistingData: false });
+        etag = '';
       }
     }
     await out.close();
@@ -256,6 +280,9 @@ export async function download(url: string, name: string, size: number, onProgre
     throw new Error(`${(e as Error).message}; 已下载 ${Math.floor((committed / size) * 100)}%, 再次下载同一文件会接着写`);
   }
 }
+
+/** 下载途中文件被覆盖 (If-Range 不匹配) */
+class Changed extends Error {}
 
 class HttpStatus extends Error {
   constructor(public status: number) { super(`下载失败 ${status}`); }
