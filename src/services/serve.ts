@@ -162,10 +162,12 @@ export async function serveNode(env: Env, node: NodeRow, req: Request, opt: Serv
 
   // 清单和 Bot 列表互不依赖, 冷 isolate 时并行查, 少一个串行的 D1 往返 (HEAD 用不到 Bot 列表, 不查)
   const [blob, bots] = await Promise.all([loadBlob(env, node.blob_id), req.method === 'HEAD' ? null : allBots(env)]);
-  // 开放式 Range (bytes=N-, 播放器和续传下载器的写法) 只回到所在分片的末尾: 单片的响应直接把 TG 的响应体交出去 (见下面),
-  // 字节不经过本 isolate, CPU 和片大小无关; 客户端拿到 206 会从 Content-Range 的末尾接着要 (#25)
+  // 浏览器里的 <video> / <audio> 发的开放式 Range (bytes=N-) 只回到所在分片的末尾: 单片的响应直接把 TG 的响应体交出去 (见下面),
+  // 字节不经过本 isolate, CPU 和片大小无关; 播放器拿到 206 会从 Content-Range 的末尾接着要 (#25)。
+  // 只认 Sec-Fetch-Dest 是 video / audio 的: curl -C、wget -c、浏览器下载续传拿到比要的短的 206 会把残缺文件当成完整的
   const openEnded = !!range && !!rangeHeader && /^bytes=\d+-\s*$/.test(rangeHeader.trim());
-  const want = !range ? { start: 0, end: blob.size - 1 } : openEnded ? clampRange(range, blob.chunkSize, 1) : range;
+  const media = /^(video|audio)$/.test(req.headers.get('Sec-Fetch-Dest') ?? '');
+  const want = !range ? { start: 0, end: blob.size - 1 } : openEnded && media ? clampRange(range, blob.chunkSize, 1) : range;
   // 分段清单: 一次响应最多拼 budget 片, 只读这些片所在的段
   const firstIdx = Math.floor(want.start / blob.chunkSize);
   await ensureParts(env, blob, firstIdx, Math.min(firstIdx + budget, Math.floor(want.end / blob.chunkSize)));
@@ -177,9 +179,12 @@ export async function serveNode(env: Env, node: NodeRow, req: Request, opt: Serv
     if (!(await primePath(new URL(req.url).origin, first.b, first.f))) { budget--; putFirst = true; }
   }
   const r = fitBudget(want, blob.chunkSize, budget, (i) => !!cachedPath(blob.refs[i].b, blob.refs[i].f));
-  // 没带 Range 但一次拼不完: 按 206 返回前面一段, 播放器和下载器会接着用 Range 拉
-  const status = range || r.end !== want.end ? 206 : 200;
-  const headers: Record<string, string> = { ...base, 'Content-Length': String(r.end - r.start + 1) };
+  // 没带 Range 但一次拼不完 (Free 计划冷读约 24 片 ≈ 456 MiB): 照样回 200 和完整的 Content-Length, 拼到预算为止就断开连接。
+  // 以前回 206 前面一段, 没要 Range 的客户端 (curl, wget) 会把它当成完整文件静默存下; 现在是明确的 "传输中断",
+  // wget / aria2 会自动带 Range 续传, curl 用 -C - 续传 (review #25)
+  const short = !range && r.end !== want.end;
+  const status = range ? 206 : 200;
+  const headers: Record<string, string> = { ...base, 'Content-Length': String(short ? blob.size : r.end - r.start + 1) };
   if (status === 206) headers['Content-Range'] = `bytes ${r.start}-${r.end}/${blob.size}`;
   if (req.method === 'HEAD') return new Response(null, { status, headers });
 
@@ -190,13 +195,13 @@ export async function serveNode(env: Env, node: NodeRow, req: Request, opt: Serv
   } : undefined;
   const all = bots ?? (await allBots(env));
   const slices = mapToChunks(r, blob.chunkSize);
-  if (slices.length === 1 && !useCache) {
+  if (slices.length === 1 && !useCache && !short) {
     // 只涉及一片: 直接返回 TG 的响应体。workerd 对 "把 fetch 的响应体原样返回" 走原生直通, 字节不进 JS,
     // 处理器返回后也不再占本请求的 CPU; 以前经 FixedLengthStream + pipeTo 中转, 19 MiB 一片约多 2 ms (#25 线上实测)
     const s = slices[0];
     return new Response(await openChunk(env, all, blob, s.idx, s.from, s.to, onFirstPath), { status, headers });
   }
-  const body = await tgStream(env, blob, r, all, opt.waitUntil, onFirstPath);
+  const body = await tgStream(env, blob, r, all, opt.waitUntil, onFirstPath, short ? blob.size : undefined);
   if (useCache && status === 200) {
     const [a, b] = body.tee();
     const put = caches.default.put(cacheKey, new Response(b, { headers: { ...headers, 'Cache-Control': 'public, max-age=86400' } }));
@@ -208,9 +213,11 @@ export async function serveNode(env: Env, node: NodeRow, req: Request, opt: Serv
 
 async function tgStream(
   env: Env, blob: BlobInfo, r: ByteRange, bots: BotRow[], waitUntil?: (p: Promise<unknown>) => void, onFirstPath?: (path: string) => void,
+  /** 声明的总长度比 r 长 (拼不完的 200): 拼完 r 后中断, 不正常结束 */
+  total?: number,
 ): Promise<ReadableStream<Uint8Array>> {
   const slices = mapToChunks(r, blob.chunkSize);
-  const { readable, writable } = lengthStream(r.end - r.start + 1).stream;
+  const { readable, writable } = lengthStream(total ?? r.end - r.start + 1).stream;
   // 预取下一片: 当前片在往外送时, 下一片的 getFile 与连接已经建好, 片与片之间不再串行等一个 TG 往返。
   // 同时最多 2 个 TG 连接 (Workers 允许 6 个), 子请求总数不变
   const open = (i: number) => {
@@ -227,6 +234,8 @@ async function tgStream(
         next = i + 1 < slices.length ? open(i + 1) : null;
         await src.pipeTo(writable, { preventClose: true });
       }
+      // 拼不完的 200: 已经送出预算内的部分, 以中断结束, 客户端会看到传输不完整 (而不是一个短了的 "完整" 文件)
+      if (total !== undefined && total > r.end - r.start + 1) throw new Error('subrequest budget reached, resume with Range');
       await writable.close();
     } catch (e) {
       // 客户端断开或某片失败: 取消已经打开的下一片, 不白白下载
