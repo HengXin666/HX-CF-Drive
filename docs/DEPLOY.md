@@ -251,11 +251,34 @@ npm run deploy
 npx wrangler rollback  # 回滚到上一个版本
 ```
 
-## 12. 备份
+## 12. 备份与恢复
+
+目录树和 "哪个文件在哪些 TG 消息里" 只记在 D1 里, 是唯一不可再生的数据: D1 丢了, 文件内容虽然还在 TG, 但没法还原。
+
+**自动备份** (`.github/workflows/backup.yml`, 每天北京时间 03:30, 也可在 Actions 页手动运行): 在 Actions 上用 `wrangler d1 export` 导出 (走 CF API, 不占 Worker CPU), gzip 后存三份:
+
+| 位置 | 保留 | 说明 |
+| --- | --- | --- |
+| Actions 产物 `d1-backup` | 90 天 | 每次运行一份 |
+| 网盘 `/.hx-backup/d1-<时间>.sql.gz` | 最近 30 份 (变量 `BACKUP_KEEP`) | 方便下载; 但它的位置也记在 D1 里, 不能单独应对 D1 整个丢失 |
+| TG 聊天 (变量 `BACKUP_CHAT_ID`, 可选, 推荐) | 永久 | 和 D1 完全独立。第一个 Bot (`BOT_TOKENS` 的第一个) 必须在这个群 / 频道里 (频道要设为管理员), 或者你先私聊过它 (填你的用户 id)。**不要填存储频道**, 不被引用的消息会被孤儿清扫删掉 |
+
+另外 D1 自带 Time Travel, 可以把库回滚到最近 7 天 (Free) / 30 天 (Paid) 内的任意时间点: `npx wrangler d1 time-travel restore hx-cf-drive --timestamp=<UNIX 时间戳>`。
+
+**恢复** (例如误删了库, 或要迁到新库):
 
 ```bash
-# 导出 D1 (目录树是唯一不可再生的数据, 务必定期备份)
-npx wrangler d1 export hx-cf-drive --remote --output backup-$(date +%F).sql
+gunzip d1-20261129-1930.sql.gz
+# 恢复到一个新建的空库 (库名和 wrangler.toml / 变量 D1_NAME 一致; 旧库还在时先删掉或改名)
+npx wrangler d1 create hx-cf-drive
+npx wrangler d1 execute hx-cf-drive --remote --file d1-20261129-1930.sql -y
+# 然后重新运行部署工作流 (会把新库的 id 写进配置并跑迁移, 已经应用过的迁移会跳过)
 ```
 
-TG 频道里的分片按 blob id 命名, 分片清单在 D1 的 `blobs.manifest` 里, 只要 D1 备份在, 数据就能找回。
+导出里包含 `d1_migrations`, 所以恢复后迁移记录也是对的。2026-11-29 用线上导出 (490 节点, 427 blob) 在本地空库上验证过恢复。
+
+手动导出:
+
+```bash
+npx wrangler d1 export hx-cf-drive --remote --output backup-$(date +%F).sql
+```

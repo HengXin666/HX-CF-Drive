@@ -1,0 +1,75 @@
+# D1 元数据每日备份 (#25 review P1)。文件内容在 TG, 哪个文件对应哪些 TG 消息只记在 D1 里: D1 丢了文件就找不回来。
+# 用 wrangler d1 export 在 Actions 上导出 (走 CF API, 不占 Worker CPU), 存三份:
+#   1. Actions 产物 d1-backup (保留 90 天)
+#   2. 网盘里的 /.hx-backup/d1-<时间>.sql.gz (只留最近 KEEP 份; 进了 TG 频道且被 D1 引用, 不会被孤儿清扫删掉)
+#   3. 设了仓库变量 BACKUP_CHAT_ID 时, 用第一个 Bot 发到这个 TG 聊天 (和 D1 完全独立, D1 整个丢了也能从 TG 里拿到)。
+#      Bot 必须是该群 / 频道的成员 (频道要设为管理员); 发给个人要先私聊过 Bot。不要用存储频道 (会被孤儿清扫删掉)
+# 恢复方法见 docs/DEPLOY.md「备份与恢复」
+name: Backup
+
+on:
+  schedule:
+    - cron: '30 19 * * *' # 每天 UTC 19:30 (北京时间 03:30)
+  workflow_dispatch:
+
+jobs:
+  backup:
+    if: github.event_name == 'workflow_dispatch' || vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      D1_NAME: ${{ vars.D1_NAME || 'hx-cf-drive' }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - name: 导出 D1
+        id: dump
+        run: |
+          set -euo pipefail
+          id=$(npx wrangler d1 list --json | jq -r --arg n "$D1_NAME" '.[] | select(.name==$n) | .uuid')
+          [ -n "$id" ] || { echo "::error::找不到 D1 $D1_NAME"; exit 1; }
+          sed -i "s/^database_name = .*/database_name = \"$D1_NAME\"/; s/^database_id = .*/database_id = \"$id\"/" wrangler.toml
+          name="d1-$(date -u +%Y%m%d-%H%M).sql"
+          npx wrangler d1 export "$D1_NAME" --remote --output "$name"
+          # 至少要有建表语句和 nodes 表的数据, 防止把空文件当成功
+          grep -q 'CREATE TABLE' "$name" || { echo "::error::导出内容不对"; head -c 500 "$name"; exit 1; }
+          rows=$(grep -c '^INSERT INTO' "$name" || true)
+          gzip -9 "$name"
+          echo "file=$name.gz" >> "$GITHUB_OUTPUT"
+          echo "rows=$rows" >> "$GITHUB_OUTPUT"
+          echo "### D1 备份: $name.gz, $(stat -c%s "$name.gz") 字节, $rows 条 INSERT" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: d1-backup
+          path: ${{ steps.dump.outputs.file }}
+          retention-days: 90
+      - name: 存进网盘 /.hx-backup
+        env:
+          BASE: ${{ vars.PUBLIC_URL }}
+          ADMIN: ${{ secrets.ADMIN_TOKEN }}
+          FILE: ${{ steps.dump.outputs.file }}
+          KEEP: ${{ vars.BACKUP_KEEP || '30' }}
+        run: |
+          [ -n "$BASE" ] || { echo "::warning::没有 vars.PUBLIC_URL, 跳过"; exit 0; }
+          node scripts/backup.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: 发到 TG 聊天 (BACKUP_CHAT_ID)
+        if: vars.BACKUP_CHAT_ID != ''
+        env:
+          BOT_TOKENS: ${{ secrets.BOT_TOKENS }}
+          CHAT: ${{ vars.BACKUP_CHAT_ID }}
+          FILE: ${{ steps.dump.outputs.file }}
+          ROWS: ${{ steps.dump.outputs.rows }}
+        run: |
+          set -euo pipefail
+          tok="${BOT_TOKENS%%,*}"
+          [ -n "$tok" ] || { echo "::error::设了 BACKUP_CHAT_ID 但没有 secrets.BOT_TOKENS"; exit 1; }
+          r=$(curl -sS --retry 3 -F "chat_id=$CHAT" -F "disable_notification=true" \
+            -F "caption=HX-CF-Drive D1 备份 $(basename "$FILE") · $ROWS 条记录 · 恢复见 docs/DEPLOY.md" \
+            -F "document=@$FILE" "https://api.telegram.org/bot$tok/sendDocument")
+          echo "$r" | jq -e '.ok' > /dev/null || { echo "::error::TG 发送失败: $(echo "$r" | jq -c '{error_code, description}')"; exit 1; }
+          echo "已发到 TG 聊天 $CHAT" >> "$GITHUB_STEP_SUMMARY"
