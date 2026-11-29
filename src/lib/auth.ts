@@ -1,7 +1,7 @@
 import type { Context, Next } from 'hono';
 import type { AppEnv, Env, Principal } from '../env';
 import { epoch, mkdirp, resolvePath } from './tree';
-import { HttpError, now, safeEqual, sha256Hex } from './util';
+import { HttpError, now, safeEqual, sha256Hex, splitPath } from './util';
 
 /** 调用方可用这个头把本次请求的根目录收窄到令牌根下的某个子目录 (如 HX-AIOA 的网盘只看 /drive) */
 export const SCOPE_HEADER = 'X-Drive-Scope';
@@ -80,17 +80,20 @@ const scopeCache = new Map<string, { at: number; rootId: string; epoch: number }
 
 export async function narrowScope(env: Env, p: Principal, scope: string | undefined): Promise<Principal> {
   if (!scope || scope === '/') return p;
-  // 同一令牌同一 scope 的解析结果缓存 60 秒 (AIOA 网盘每个请求都带这个头, 以前每次都走一遍路径)
-  const key = `${p.id}\0${p.rootId}\0${[...p.scopes].sort().join(',')}\0${scope}`;
-  const hit = scopeCache.get(key);
-  if (hit && hit.epoch === epoch() && now() - hit.at < TTL) return { ...p, rootId: hit.rootId };
-  const e = epoch();
+  // 请求头只能放 ASCII, 中文等目录名按段 URL 编码传 (#26): 每段在 splitPath 里 decodeURIComponent 一次 (和 ?path= 一样),
+  // 所以 /drive/%E5%85%B1%E4%BA%AB 就是 /drive/共享, 名字里本来的 % 写成 %25。不能整串先解码一次再交给 resolvePath, 那样会解码两次
   if (!scope.startsWith('/')) throw new HttpError(400, 'bad scope');
+  let segs: string[];
   try {
-    decodeURIComponent(scope);
+    segs = splitPath(scope);
   } catch {
     throw new HttpError(400, 'bad scope');
   }
+  // 同一令牌同一 scope 的解析结果缓存 60 秒 (AIOA 网盘每个请求都带这个头, 以前每次都走一遍路径); 键用解码后的路径, 编码写法不同也命中
+  const key = `${p.id}\0${p.rootId}\0${[...p.scopes].sort().join(',')}\0${JSON.stringify(segs)}`;
+  const hit = scopeCache.get(key);
+  if (hit && hit.epoch === epoch() && now() - hit.at < TTL) return { ...p, rootId: hit.rootId };
+  const e = epoch();
   let node = await resolvePath(env, p.rootId, scope);
   if (!node && (p.scopes.has('write') || p.scopes.has('admin'))) node = await mkdirp(env, p.rootId, scope);
   if (!node) throw new HttpError(404, 'scope not found');

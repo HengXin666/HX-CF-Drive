@@ -82,3 +82,19 @@ describe('X-Drive-Scope 收窄根目录', () => {
     expect(queries).toBe(2);
   });
 });
+
+describe("X-Drive-Scope 中文目录按段 URL 编码 (#26)", () => {
+  beforeEach(() => clearAuthCaches());
+  const cn = (): Row[] => [...base(), { id: "S", parent_id: "D", name: "共享", kind: "dir", deleted_at: null }, { id: "P", parent_id: "D", name: "100%", kind: "dir", deleted_at: null }];
+  it("编码后的中文段解码一次再找, 不会按字面建出 %E5... 目录", async () => {
+    expect((await narrowScope(fakeEnv(cn()), who(["read"]), "/drive/%E5%85%B1%E4%BA%AB")).rootId).toBe("S");
+    const rows = cn();
+    const p = await narrowScope(fakeEnv(rows), who(["read", "write"]), "/drive/%E6%96%B0%E5%BB%BA");
+    expect(rows.find((r) => r.id === p.rootId)?.name).toBe("新建");
+    expect(rows.some((r) => r.name.includes("%E6"))).toBe(false);
+  });
+  it("名字里的 % 写成 %25; 不合法的编码 400", async () => {
+    expect((await narrowScope(fakeEnv(cn()), who(["read"]), "/drive/100%25")).rootId).toBe("P");
+    await expect(narrowScope(fakeEnv(cn()), who(["read"]), "/drive/100%")).rejects.toThrow(/bad scope/);
+  });
+});
