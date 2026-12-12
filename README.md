@@ -291,3 +291,9 @@ node scripts/e2e.mjs             # 端到端冒烟
 - 一次性上传 (`POST /api/v1/upload`) 一个请求做完全部步骤, CPU p50 5.4 ms、p99 7.4 ms, 一片 (19 MiB) 以内和文件大小无关。大于 64 KiB 的 multipart 表单原样直通 TG (一次一个文件), 和原始 body 一样不碰字节。原始 body 限一片 (19 MiB), 更大的回 413, 请用分片上传 (每请求 1~5 ms): 超过一片要在 Worker 里按片切字节, 约 1.2 ms/MB (95 MB 实测 112 ms)。WebDAV PUT 没法分片, 超过一片时同样约 1.2 ms/MB。MCP `upload` 限 1 MiB (见 [docs/BENCHMARK.md](docs/BENCHMARK.md) 与 #25)。
 
 </details>
+
+
+## 第三方客户端
+
+- **HX-CF-Drive Client（Android）**：社区第三方 Android API 客户端，Jetpack Compose + Material 3，支持文件浏览/搜索、多选、收藏、分享、回收站、分片上传、多线程下载、多服务端切换。仓库与下载：https://github.com/xzfqwer/hxcf-drive-client
+  - 🤖 AI 生成声明：该客户端代码由 AI 编写生成，发布也由 AI 完成，人工负责需求、测试和验收。
