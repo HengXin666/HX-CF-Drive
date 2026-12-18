@@ -19,6 +19,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          for wf in maintenance.yml keepalive.yml; do
+          for wf in maintenance.yml keepalive.yml sync-upstream.yml; do
             gh api -X PUT "repos/$REPO/actions/workflows/$wf/enable" && echo "已启用 $wf"
           done
