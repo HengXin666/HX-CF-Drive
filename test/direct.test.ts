@@ -3,7 +3,7 @@ import { Hono } from 'hono';
 import { sealJson } from '../src/lib/sign';
 import { HttpError, sha256Hex } from '../src/lib/util';
 import { pub } from '../src/routes/public';
-import { api } from '../src/routes/api';
+import { api, fileLink } from '../src/routes/api';
 import { dirPage, filePage, fmtSize, passwordPage, wantsHtml } from '../src/routes/sharePage';
 import { commitUpload, foldReceipts, openTicketBare, PART_SIZE, type Ticket } from '../src/services/upload';
 import type { NodeRow } from '../src/lib/tree';
@@ -137,5 +137,27 @@ describe('分享页 (v0.4)', () => {
     // 带 Cookie 过了密码这关, 走到取节点 (假库里没有 → 404)
     expect((await app.request('/s/abc', { headers: { cookie } }, env)).status).toBe(404);
     expect((await app.request('/s/abc', { headers: { cookie: 'hxs_abc=forged' } }, env)).status).toBe(401);
+  });
+});
+
+describe('直链格式 (默认不带文件名)', () => {
+  const node: NodeRow = {
+    id: 'N1', parent_id: 'root', name: '测试 文件.zip', kind: 'file', size: 3, mime: 'application/zip',
+    blob_id: null, created_at: 0, updated_at: 0, deleted_at: null,
+  };
+  const env = { SIGNING_KEY: KEY } as never;
+  it('默认返回 /f/<id>?e=&s=, 中文文件名不会编码进 URL', async () => {
+    const url = await fileLink(env, 'https://drive.test', node);
+    expect(url).toMatch(/^https:\/\/drive\.test\/f\/N1\?e=0&s=[\w-]{32}$/);
+    expect(url).not.toContain('%');
+  });
+  it('filename: true 保留带文件名段的旧格式, 签名与短链相同', async () => {
+    const short = await fileLink(env, 'https://drive.test', node);
+    const named = await fileLink(env, 'https://drive.test', node, 0, 'admin', true);
+    expect(named).toBe(`https://drive.test/f/N1/${encodeURIComponent('测试 文件.zip')}?${short.split('?')[1]}`);
+  });
+  it('限时直链仍带内容版本 v', async () => {
+    const url = await fileLink(env, 'https://drive.test', { ...node, blob_id: 'B1' }, 60);
+    expect(url).toMatch(/^https:\/\/drive\.test\/f\/N1\?e=\d+&s=[\w-]{32}&v=B1$/);
   });
 });

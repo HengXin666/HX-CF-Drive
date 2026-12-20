@@ -33,6 +33,15 @@ if (sect('links')) {
   ok(r.status === 200 && r.body.items.length === 2 && r.body.items[0].id === b.id, '批量直链按请求顺序返回文件');
   ok(r.body.missing.includes(d.id) && r.body.missing.includes('nope'), '目录和不存在的 id 进 missing');
   ok((await (await fetch(r.body.items[1].url)).text()) === 'AAA', '批量直链可直接访问');
+  const zh = await put(`${P}/links`, '中文 名.txt', 'CC');
+  const rz = await j('POST', '/api/v1/fs/link', { id: zh.id });
+  ok(/\/f\/[^/?]+\?e=0&s=/.test(rz.body.url) && !rz.body.url.includes('%'), '直链默认不带文件名, 中文不会被编码');
+  const resp = await fetch(rz.body.url);
+  ok((await resp.text()) === 'CC', '短直链可直接访问');
+  ok((resp.headers.get('content-disposition') ?? '').includes(encodeURIComponent('中文 名.txt')), '短直链的下载文件名仍来自节点名');
+  const rn = await j('POST', '/api/v1/fs/link', { id: zh.id, filename: true });
+  ok(rn.body.url.includes(`/${zh.id}/${encodeURIComponent('中文 名.txt')}?`), 'filename: true 保留带文件名的旧格式');
+  ok((await (await fetch(rn.body.url)).text()) === 'CC', '带文件名段的旧格式直链仍可访问');
   // 受限令牌拿不到根外文件的链接
   const t = (await j('POST', '/api/v1/admin/tokens', { name: 'e2e22', scopes: ['read'], rootPath: `${P}/other` })).body.token;
   const r2 = await j('POST', '/api/v1/fs/links', { ids: [a.id] }, { Authorization: `Bearer ${t}` });

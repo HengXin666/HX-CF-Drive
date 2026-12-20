@@ -15,7 +15,7 @@ export const pub = new Hono<AppEnv>();
 // 随机图 (#22): 只在设置了 RANDOM_DIR 时开放, 只取该目录子树的图片; 跳到 1 小时有效的签名直链
 pub.get('/random', (c) => randomImage(c, async (n) => {
   const exp = Math.floor(Date.now() / 1000) + 3600;
-  return `${publicOrigin(c.env, c.req.url)}/f/${n.id}/${encodeURIComponent(n.name)}?${await signLink(c.env.SIGNING_KEY, n.id, exp, 'admin')}&v=${encodeURIComponent(n.blob_id ?? '')}`;
+  return `${publicOrigin(c.env, c.req.url)}/f/${n.id}?${await signLink(c.env.SIGNING_KEY, n.id, exp, 'admin')}&v=${encodeURIComponent(n.blob_id ?? '')}`;
 }));
 
 async function cachedNode(env: Env, id: string): Promise<NodeRow> {
@@ -24,7 +24,7 @@ async function cachedNode(env: Env, id: string): Promise<NodeRow> {
   return n;
 }
 
-// /f/:id 或 /f/:id/文件名 (文件名仅用于美观和扩展名识别)
+// /f/:id 或 /f/:id/文件名 (兼容旧链接; 文件名段不参与鉴权, 下载文件名取自节点名)
 pub.on(['GET', 'HEAD'], ['/f/:id', '/f/:id/:name'], async (c) => {
   const id = c.req.param('id');
   const exp = Number(c.req.query('e') ?? 'x');

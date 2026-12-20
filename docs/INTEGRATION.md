@@ -35,9 +35,9 @@ curl -X POST -H "Authorization: Bearer $ADMIN" -H "Content-Type: application/jso
 | POST | `/api/v1/fs/purge` `{id}` | 彻底删除 (返回 `more=1` 表示有积压, 由维护接着清) |
 | POST | `/api/v1/fs/trash/empty` | 清空回收站 (受限令牌只清自己根下的) |
 | GET | `/api/v1/fs/search?q=&type=&dir=&limit=` | 搜索: 文件名 (q) 和 / 或类型 (type: image, video, audio, doc, archive, other); dir 只搜该目录子树 |
-| POST | `/api/v1/fs/link` `{id, expiresIn}` | 签名直链, expiresIn 秒, 0 为永久 |
+| POST | `/api/v1/fs/link` `{id, expiresIn, filename}` | 签名直链, expiresIn 秒, 0 为永久。默认返回不带文件名的短直链 `/f/<id>?e=&s=`; `filename: true` 保留旧的 `/f/<id>/<name>` 形式 |
 | POST | `/api/v1/fs/batch` `{op, ids \| items, toPath, overwrite}` | 批量 move / copy / delete / restore / rename, 一个 D1 batch; 失败项在 `failed` |
-| POST | `/api/v1/fs/links` `{ids, expiresIn}` | 批量签直链 (≤ 200 个), 无效 id 进 `missing` |
+| POST | `/api/v1/fs/links` `{ids, expiresIn, filename}` | 批量签直链 (≤ 200 个), 无效 id 进 `missing`; 默认短直链, `filename: true` 保留带文件名段 |
 | POST | `/api/v1/fs/fetch` `{url, path或parentId, name, overwrite, expiresIn}` | URL 远程上传: Worker 拉远程内容原样直通写进 TG (字节不进 JS)。≤ 1 片 (19 MiB) 一次完成, 返回 `{done:true, node, url}`; 更大的先用 Range 写第 1 片, 返回 `{done:false, ticket, receipts, next, chunkCount}`, 接着用 `POST /api/v1/uploads/fetch {ticket, url, from: next}` 一片片续拉 (远程须支持 Range, 每次 1 片), 拿到 `next: null` 后把全部回执交给 `/uploads/commit`。远程非 2xx 返回 502, 没有 Content-Length 时限 1 片 |
 | GET | `/api/v1/fs/stars` | 收藏列表 (每个令牌各自收藏, 最新在前, 带 `path` / `starredAt`, 已删除的不列) |
 | POST | `/api/v1/fs/star` `{id或path, on}` | 加星 / 取消 (`on: false`); read scope 即可 |
@@ -51,7 +51,7 @@ curl -X POST -H "Authorization: Bearer $ADMIN" -H "Content-Type: application/jso
 | POST | `/api/v1/uploads/commit` `{ticket, receipts, folds}` | 分片上传: 提交回执和聚合回执 |
 | POST/GET/DELETE | `/api/v1/shares` | 分享链接 (创建时可带 `remark`) |
 | PATCH | `/api/v1/shares/:id` `{password, expiresIn, disabled, remark, maxDownloads, resetDownloads}` | 编辑分享, 只改传了的字段; `password: null` 去掉密码, `expiresIn: null` 永久, 停用后访问返回 410; `maxDownloads` 下载次数上限 (创建时也能带, `null` 不限也不计数), 用完返回 410, `resetDownloads: true` 清零 |
-| GET | `/f/:id/:name?e=&s=` | 签名直链 (公开) |
+| GET | `/f/:id?e=&s=` | 签名直链 (公开); 默认不带文件名, 旧的 `/f/:id/:name` 形式继续可用 (文件名段不参与鉴权, 下载文件名取自节点名) |
 | GET | `/random?dir=&orientation=auto\|landscape\|portrait&type=img\|url` | 随机图 (公开, **默认关闭**): 设了 `RANDOM_DIR` (如 `/random`) 才开放, 只取该目录子树里的图片; `dir` 是其下的子目录。方向按子目录约定: `landscape` / `portrait` (或 `横屏` / `竖屏`), `auto` 按 UA (手机取竖屏), 对应子目录没有图时退回全部。`type=img` 302 到 1 小时有效的直链, `type=url` 返回 `{url, name, orientation}` |
 | GET | `/s/:id?path=子路径` | 分享 (公开); 有密码时用 `X-Share-Password` 头 (也接受 `?p=`, 但会进日志和历史), 连错 10 次锁 15 分钟。浏览器打开 (`Accept: text/html`) 时返回页面 (v0.4): 密码输入, 文件夹列表, 下载按钮; `?download=1` 下载, `?raw=1` 照旧返回 JSON / 文件本身。页面里的密码表单 `POST /s/:id` (表单字段 `p`, `path`), 输对后发一个只对该分享有效 1 天的 HttpOnly Cookie, 之后的链接不带密码 |
 | GET | `/api/v1/admin/export?table=&after=&limit=` | 元数据导出 (admin): 不带 table 返回表名列表; 带 table 返回一页 `{rows, next}` (≤ 2000 行), 下一页带 `after=<next 的 JSON>`。备份含 Bot Token 和令牌哈希 |
@@ -253,9 +253,11 @@ async function upload(file, path = '/') {
 ## 7. 嵌入网页
 
 ```html
-<img src="https://drive.example.com/f/<id>/a.png?e=0&s=...">
-<video controls src="https://drive.example.com/f/<id>/v.mp4?e=0&s=..."></video>
+<img src="https://drive.example.com/f/<id>?e=0&s=...">
+<video controls src="https://drive.example.com/f/<id>?e=0&s=..."></video>
 ```
+
+直链默认不带文件名 (中文文件名经 URL 编码会变长, 还容易被解析成乱码), 下载时的文件名由 `Content-Disposition` 给出。需要 URL 里带文件名段时, 接口传 `filename: true`。
 
 `/f/*` 已开启 CORS, 可以跨域加载。所有文件内容都带 `Content-Security-Policy: sandbox`: 图片, 音视频照常内联显示, html / svg 打开后脚本不执行 (PDF 例外, 不带 sandbox 以便浏览器内置查看器打开)。
 

@@ -15,9 +15,10 @@ function sig(id: string, exp: number): string {
   return h.toString(36);
 }
 
-export function fileLink(n: DNode, expiresInSec = 0): string {
+export function fileLink(n: DNode, expiresInSec = 0, withName = false): string {
   const exp = expiresInSec > 0 ? Math.floor(now() / 1000) + expiresInSec : 0;
-  return `${location.origin}${BASE}f/${n.id}/${encodeURIComponent(n.name)}?e=${exp}&s=${sig(n.id, exp)}`;
+  const name = withName ? `/${encodeURIComponent(n.name)}` : '';
+  return `${location.origin}${BASE}f/${n.id}${name}?e=${exp}&s=${sig(n.id, exp)}`;
 }
 
 export const shareLink = (id: string) => `${location.origin}${BASE}s/${id}`;
