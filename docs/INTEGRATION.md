@@ -257,7 +257,7 @@ async function upload(file, path = '/') {
 <video controls src="https://drive.example.com/f/<id>/v.mp4?e=0&s=..."></video>
 ```
 
-`/f/*` 已开启 CORS, 可以跨域加载。所有文件内容都带 `Content-Security-Policy: sandbox`: 图片, 音视频照常内联显示, html / svg 打开后脚本不执行 (PDF 例外, 不带 sandbox 以便浏览器内置查看器打开)。
+`/f/*` 已开启 CORS, 可以跨域加载。文件内容带 `Content-Security-Policy: sandbox`: 图片, 音视频照常内联显示, html / svg 打开后脚本不执行 (PDF 和音视频例外, 不带 sandbox 以便浏览器内置查看器和播放器打开)。
 
 大文件 (冷读超过约 456 MB) 一个响应拼不完: 不带 Range 时传到上限就断开 (浏览器显示下载失败, 点 "继续" 会带 Range 接着下), 所以大文件请用网页端 (超过 3 片自动 4 路并行分段, `web/src/lib/transfer.ts` 的 `download`) 或支持断点续传的下载器 (aria2 `-x4`, wget, IDM, `curl -C -`)。播放器本身就按 Range 请求, 不受影响。另外不带 Range 拼多片时每片约 2 ms CPU, 超过约 4 片 (76 MiB) 会超过 Free 计划每请求 10 ms (CF 对偶尔超出有宽限)。
 
