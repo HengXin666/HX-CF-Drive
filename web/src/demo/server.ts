@@ -143,7 +143,7 @@ on('POST', '/fs/links', 'read', async (c) => {
   for (const id of ids) {
     const n = getNode(id);
     if (!n || n.kind !== 'file') { missing.push(id); continue; }
-    items.push({ id, name: n.name, mime: n.mime, url: fileLink(n, Number(b.expiresIn) || 0) });
+    items.push({ id, name: n.name, mime: n.mime, url: fileLink(n, Number(b.expiresIn) || 0, b.filename === true) });
   }
   return json(200, { items, missing });
 });

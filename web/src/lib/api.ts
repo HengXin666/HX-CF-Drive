@@ -66,7 +66,7 @@ export const fs = {
   emptyTrash: () => api<PurgeResult>('POST', '/fs/trash/empty'),
   /** 搜索: q 和 type 至少一个; dir 只搜这个目录的子树 (#22) */
   search: (q: string, o: { type?: string; dir?: string } = {}) => api<{ items: Node[] }>('GET', `/fs/search?${new URLSearchParams({ ...(q ? { q } : {}), ...(o.type ? { type: o.type } : {}), ...(o.dir ? { dir: o.dir } : {}) })}`),
-  link: (id: string, expiresIn = 0) => api<{ url: string }>('POST', '/fs/link', { id, expiresIn }),
+  link: (id: string, expiresIn = 0, filename = false) => api<{ url: string }>('POST', '/fs/link', { id, expiresIn, filename }),
   /** 批量操作 (#22): 一个请求, 服务端一个 D1 batch; 校验不过的项在 failed 里 */
   batch: (b: { op: 'move' | 'copy' | 'delete' | 'restore' | 'rename'; ids?: string[]; items?: { id: string; name: string }[]; toPath?: string; overwrite?: boolean }) =>
     api<{ ok: number; failed: { id: string; error: string }[]; nodes?: Node[] }>('POST', '/fs/batch', b),
@@ -104,7 +104,7 @@ export const fs = {
   stars: () => api<{ items: (Node & { path: string; starredAt: number })[] }>('GET', '/fs/stars'),
   star: (id: string, on: boolean) => api<{ ok: true; starred: boolean }>('POST', '/fs/star', { id, on }),
   /** 批量签直链 (每次最多 200 个), 不是文件或无权访问的 id 进 missing */
-  links: (ids: string[], expiresIn = 0) => api<{ items: { id: string; name: string; mime: string | null; url: string }[]; missing: string[] }>('POST', '/fs/links', { ids, expiresIn }),
+  links: (ids: string[], expiresIn = 0, filename = false) => api<{ items: { id: string; name: string; mime: string | null; url: string }[]; missing: string[] }>('POST', '/fs/links', { ids, expiresIn, filename }),
 };
 
 export interface ShareRow { id: string; node_id: string; name: string; expires_at: number | null; created_at: number; has_password: number; disabled?: number; remark?: string | null; max_downloads?: number | null; downloads?: number }

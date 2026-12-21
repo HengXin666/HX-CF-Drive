@@ -43,15 +43,18 @@ async function locate(c: C, id?: string | null, path?: string | null): Promise<N
 /**
  * 签名直链。有过期时间的链接带上内容版本 v (不参与签名): 内容没变时 /f 按剩余有效期给浏览器缓存, 覆盖上传后 v 对不上就不缓存。
  * 永久直链不带 v, 保持地址稳定 (用户会拿去贴到别处)。
+ * 默认不带文件名段 (/f/<id>?e=&s=): 中文文件名经 encodeURIComponent 会膨胀成 %E5…, 链接变长还容易被解析成乱码;
+ * 下载文件名由响应头 Content-Disposition 给出, 不依赖 URL。filename 为 true 时仍生成旧的 /f/<id>/<name> 形式。
  */
-export async function fileLink(env: Env, origin: string, node: NodeRow, expiresInSec = 0, tid = 'admin'): Promise<string> {
+export async function fileLink(env: Env, origin: string, node: NodeRow, expiresInSec = 0, tid = 'admin', filename = false): Promise<string> {
   const exp = expiresInSec > 0 ? Math.floor(Date.now() / 1000) + expiresInSec : 0;
   const v = exp && node.blob_id ? `&v=${encodeURIComponent(node.blob_id)}` : '';
-  return `${origin}/f/${node.id}/${encodeURIComponent(node.name)}?${await signLink(env.SIGNING_KEY, node.id, exp, tid)}${v}`;
+  const name = filename ? `/${encodeURIComponent(node.name)}` : '';
+  return `${origin}/f/${node.id}${name}?${await signLink(env.SIGNING_KEY, node.id, exp, tid)}${v}`;
 }
 
 /** 当前令牌签的直链 */
-const linkFor = (c: C, node: NodeRow, expiresInSec = 0) => fileLink(c.env, publicOrigin(c.env, c.req.url), node, expiresInSec, c.get('principal').id);
+const linkFor = (c: C, node: NodeRow, expiresInSec = 0, filename = false) => fileLink(c.env, publicOrigin(c.env, c.req.url), node, expiresInSec, c.get('principal').id, filename);
 
 // ---------------- 目录 ----------------
 
@@ -231,10 +234,10 @@ api.get('/fs/search', requireScope('read'), async (c) => {
 });
 
 api.post('/fs/link', requireScope('read'), async (c) => {
-  const b = await c.req.json<{ id?: string; path?: string; expiresIn?: number }>();
+  const b = await c.req.json<{ id?: string; path?: string; expiresIn?: number; filename?: boolean }>();
   const node = await locate(c, b.id, b.path);
   if (node.kind !== 'file') throw new HttpError(400, 'not a file');
-  return c.json({ url: await linkFor(c, node, b.expiresIn ?? 0) });
+  return c.json({ url: await linkFor(c, node, b.expiresIn ?? 0, b.filename === true) });
 });
 
 /** 一次最多给多少个文件签直链 */
@@ -246,7 +249,7 @@ export const LINKS_MAX = 200;
  * 不存在, 已删除, 在令牌根外或不是文件的 id 放进 missing。
  */
 api.post('/fs/links', requireScope('read'), async (c) => {
-  const b = await c.req.json<{ ids?: string[]; expiresIn?: number }>();
+  const b = await c.req.json<{ ids?: string[]; expiresIn?: number; filename?: boolean }>();
   const ids = [...new Set((b.ids ?? []).filter((x) => typeof x === 'string'))];
   if (ids.length > LINKS_MAX) throw new HttpError(413, `too many ids (max ${LINKS_MAX})`);
   const p = c.get('principal');
@@ -261,7 +264,7 @@ api.post('/fs/links', requireScope('read'), async (c) => {
     const n = byId.get(id);
     const e = n && paths.get(id);
     if (!n || !e || e.dead || n.kind !== 'file' || (p.rootId !== 'root' && !e.ancestors.has(p.rootId))) { missing.push(id); continue; }
-    items.push({ id, name: n.name, mime: n.mime, url: await linkFor(c, n, b.expiresIn ?? 0) });
+    items.push({ id, name: n.name, mime: n.mime, url: await linkFor(c, n, b.expiresIn ?? 0, b.filename === true) });
   }
   return c.json({ items, missing });
 });
