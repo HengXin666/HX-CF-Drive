@@ -2,8 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import { formatLink } from '../web/src/lib/linkfmt';
 import { applyRename } from '../web/src/lib/rename';
-import { chunkLen, uploadRatio } from '../web/src/lib/progress';
-import { chunkUrlAt } from '../web/src/lib/chunkurl';
+import { addSpeedSample, chunkLen, speedFromSamples, uploadRatio } from '../web/src/lib/progress';
+import { chunkUrlAt, pickChunkHost } from '../web/src/lib/chunkurl';
 
 describe('批量重命名', () => {
   it('序号模板, 补零, 保留扩展名', () => {
@@ -46,6 +46,21 @@ describe('上传进度', () => {
     expect(uploadRatio(90, 20, 100)).toBe(1);
     expect(uploadRatio(0, 0, 0)).toBe(0);
   });
+  it('实时速度: 覆盖不足 400ms 返回 undefined, 之后按字节差估算', () => {
+    let s = addSpeedSample([], 0, 0);
+    s = addSpeedSample(s, 200, 200_000);
+    expect(speedFromSamples(s)).toBeUndefined();
+    s = addSpeedSample(s, 400, 400_000);
+    expect(speedFromSamples(s)).toBe(1_000_000);
+  });
+  it('实时速度: 滑动窗口丢弃 3 秒前的旧样本, 字节倒退按 0', () => {
+    let s = addSpeedSample([], 0, 0);
+    s = addSpeedSample(s, 2000, 2000);
+    s = addSpeedSample(s, 4000, 4000);
+    expect(s.map((x) => x.t)).toEqual([2000, 4000]);
+    let back = addSpeedSample(addSpeedSample([], 0, 0), 600, 0);
+    expect(speedFromSamples(back)).toBe(0);
+  });
 });
 
 describe('分片 URL 轮转', () => {
@@ -58,5 +73,24 @@ describe('分片 URL 轮转', () => {
   it('没有配置 chunkUrls 时退回同源相对地址', () => {
     expect(chunkUrlAt(undefined, 2, 'a b')).toBe('/api/v1/uploads/chunk?i=2&ticket=a%20b');
     expect(chunkUrlAt([], 0, 't')).toBe('/api/v1/uploads/chunk?i=0&ticket=t');
+  });
+  it('可显式指定分片域名索引 (重试换域名 / 自适应派片用), i 仍是原分片号', () => {
+    const urls = ['https://drive.example.com/api/v1/uploads/chunk', 'https://u1.example.com/api/v1/uploads/chunk'];
+    expect(chunkUrlAt(urls, 0, 't', 1)).toBe('https://u1.example.com/api/v1/uploads/chunk?i=0&ticket=t');
+    expect(chunkUrlAt(urls, 3, 't', 0)).toBe('https://drive.example.com/api/v1/uploads/chunk?i=3&ticket=t');
+    expect(chunkUrlAt(urls, 3, 't', 7)).toBe('https://u1.example.com/api/v1/uploads/chunk?i=3&ticket=t');
+  });
+});
+
+describe('自适应分片域名', () => {
+  it('没有历史数据时按分片序号轮转铺开', () => {
+    const ema = [undefined, undefined, undefined, undefined];
+    expect([0, 1, 2, 3, 4].map((i) => pickChunkHost(i, ema, [0, 0, 0, 0]))).toEqual([0, 1, 2, 3, 0]);
+  });
+  it('优先挑没有在途分片的域名', () => {
+    expect(pickChunkHost(0, [undefined, undefined], [1, 0])).toBe(1);
+  });
+  it('优先挑历史耗时更短的域名', () => {
+    expect(pickChunkHost(0, [5000, 1000, 3000, 2000], [0, 0, 0, 0])).toBe(1);
   });
 });

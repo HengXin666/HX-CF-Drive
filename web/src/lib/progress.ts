@@ -10,3 +10,25 @@ export function uploadRatio(doneBytes: number, inflightBytes: number, total: num
   if (!(total > 0)) return 0;
   return Math.min(1, Math.max(0, (doneBytes + inflightBytes) / total));
 }
+
+export interface SpeedSample {
+  t: number;
+  n: number;
+}
+
+/** 记录一次 (时间, 已发送字节) 采样, 并丢掉 3 秒滑动窗口外的旧样本 */
+export function addSpeedSample(samples: SpeedSample[], t: number, n: number, windowMs = 3000): SpeedSample[] {
+  const next = [...samples, { t, n }];
+  while (next.length > 2 && t - next[0].t > windowMs) next.shift();
+  return next;
+}
+
+/** 由滑动窗口样本估算速度 (字节/秒): 覆盖不足 minMs 返回 undefined, 字节倒退时按 0 算 */
+export function speedFromSamples(samples: SpeedSample[], minMs = 400): number | undefined {
+  if (samples.length < 2) return undefined;
+  const a = samples[0];
+  const b = samples[samples.length - 1];
+  const dt = b.t - a.t;
+  if (dt < minMs) return undefined;
+  return Math.max(0, ((b.n - a.n) / dt) * 1000);
+}

@@ -4,11 +4,11 @@
 // - 大文件下载 (File System Access) 每段自动重试, 中断后进度存 IndexedDB, 再点下载接着写 (#13)
 import { api, ApiError, auth, type Node } from './api';
 import { sha256File } from './sha256';
-import { chunkLen, uploadRatio } from './progress';
-import { chunkUrlAt } from './chunkurl';
+import { addSpeedSample, chunkLen, speedFromSamples, uploadRatio, type SpeedSample } from './progress';
+import { chunkUrlAt, pickChunkHost } from './chunkurl';
 import { demoDownload } from '../demo/media';
 
-export interface Progress { phase: 'queued' | 'hash' | 'upload' | 'done' | 'error'; ratio: number; note?: string }
+export interface Progress { phase: 'queued' | 'hash' | 'upload' | 'done' | 'error'; ratio: number; note?: string; bps?: number }
 
 interface State {
   ticket: string; chunkSize: number; chunkCount: number; receipts: Record<number, string>; folds?: Record<number, string>;
@@ -51,6 +51,9 @@ async function uploadSmall(file: File, dir: string, name: string, overwrite: boo
 
 interface ChunkResp { status: number; retryAfter: string | null; text: string; receipt?: string }
 
+/** 分片 XHR 无进展超时 (毫秒): 既没有上传进度字节变化、也没有响应, 就中止并按 status 0 走现有重试 */
+const STALL_MS = 45_000;
+
 /**
  * PUT 一个分片。用 XHR 而不是 fetch: 只有 XHR 的 upload.onprogress 能拿到这一片已发出的字节数,
  * 进度条才能按字节走 (fetch 只能等整片 19 MiB 完成才更新)。请求本身和原来完全一样: 同一个接口、同样的字节, 服务端零改动。
@@ -60,16 +63,37 @@ function putChunk(url: string, body: Blob, onSent: (loaded: number) => void): Pr
   if (__DEMO__) return putChunkDemo(url, body);
   return new Promise((resolve) => {
     const xhr = new XMLHttpRequest();
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (r: ChunkResp) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      resolve(r);
+    };
+    // 每次收到上传进度就重置看门狗; 没有进展超过 STALL_MS 就中止, 交给调用方重试
+    const arm = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = setTimeout(() => {
+        xhr.abort();
+        finish({ status: 0, retryAfter: null, text: '' });
+      }, STALL_MS);
+    };
     xhr.open('PUT', url);
     xhr.setRequestHeader('Authorization', `Bearer ${auth.get()}`);
-    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onSent(e.loaded); };
+    xhr.upload.onprogress = (e) => {
+      if (!e.lengthComputable) return;
+      arm();
+      onSent(e.loaded);
+    };
     xhr.onload = () => {
       let receipt: string | undefined;
       try { receipt = (JSON.parse(xhr.responseText) as { receipt?: string }).receipt; } catch { /* 非 JSON 按失败文本处理 */ }
-      resolve({ status: xhr.status, retryAfter: xhr.getResponseHeader('Retry-After'), text: xhr.responseText, receipt });
+      finish({ status: xhr.status, retryAfter: xhr.getResponseHeader('Retry-After'), text: xhr.responseText, receipt });
     };
-    xhr.onerror = () => resolve({ status: 0, retryAfter: null, text: '' });
-    xhr.onabort = () => resolve({ status: 0, retryAfter: null, text: '' });
+    xhr.onerror = () => finish({ status: 0, retryAfter: null, text: '' });
+    xhr.onabort = () => finish({ status: 0, retryAfter: null, text: '' });
+    arm();
     xhr.send(body);
   });
 }
@@ -131,8 +155,15 @@ export async function uploadFile(file: File, dir: string, onProgress: (p: Progre
   // 已完成的字节数: 总大小减去还没传的分片 (续传时已折叠的组也算已完成)
   let doneBytes = file.size - todo.reduce((s, i) => s + chunkLen(i, file.size, st.chunkSize, st.chunkCount), 0);
   const inflight = new Map<number, number>(); // 片号 → 本次尝试已发出的字节
+  const hostCount = st.chunkUrls && st.chunkUrls.length ? st.chunkUrls.length : 1;
+  const hostEma: (number | undefined)[] = new Array(hostCount).fill(undefined); // 域名 → 分片耗时 (ms, 指数平滑)
+  const hostInflight: number[] = new Array(hostCount).fill(0); // 域名 → 在途分片数
+  let speedSamples: SpeedSample[] = [];
   let lastEmit = 0;
   let failed = false;
+  // 429 自动降并发 (最低 1): 少撞 TG 限流, 也少发重试请求
+  let limit = Math.max(1, concurrency);
+  let activeWorkers = 0;
   // 进度 = (已完成字节 + 在途已发出字节) / 总字节。节流到 200ms 一次, 免得 onprogress 的高频事件反复 patch 队列
   const emitProgress = (force = false, note?: string) => {
     if (failed) return;
@@ -141,42 +172,66 @@ export async function uploadFile(file: File, dir: string, onProgress: (p: Progre
     lastEmit = t;
     let sent = 0;
     for (const n of inflight.values()) sent += n;
+    speedSamples = addSpeedSample(speedSamples, t, doneBytes + sent);
+    const bps = speedFromSamples(speedSamples);
     const p: Progress = { phase: 'upload', ratio: uploadRatio(doneBytes, sent, file.size) };
+    if (bps !== undefined) p.bps = bps;
     if (note) p.note = note;
     onProgress(p);
   };
   emitProgress(true);
   // 并发不宜大: TG 单频道约 20 条/分, 超了服务端回 429, 这里按 Retry-After 等
   const worker = async () => {
-    for (let i = todo.shift(); i !== undefined && !failed; i = todo.shift()) {
-      const body = file.slice(i * st.chunkSize, (i + 1) * st.chunkSize);
-      const len = chunkLen(i, file.size, st.chunkSize, st.chunkCount);
-      try {
-        for (let tries = 0; ; tries++) {
-          inflight.set(i, 0);
-          const r = await putChunk(chunkUrlAt(st.chunkUrls, i, st.ticket), body, (loaded) => {
-            inflight.set(i, Math.min(loaded, len));
-            emitProgress();
-          });
-          if (r.status >= 200 && r.status < 300 && r.receipt) { st.receipts[i] = r.receipt; break; }
-          const permanent = r.status === 400 || r.status === 403 || (r.status >= 200 && r.status < 300);
-          if (permanent || tries >= 8) throw new Error(`分片 ${i} 失败: ${r.status} ${r.text}`);
-          const ra = Number(r.retryAfter);
-          const wait = Number.isFinite(ra) && ra > 0 ? ra : 2 ** Math.min(tries, 5);
-          inflight.delete(i);
-          // 等待期间没有字节在传: 把原因、等待秒数和第几次重试显示出来, 不要看起来像卡死
-          emitProgress(true, `${r.status === 429 ? 'TG 限流' : r.status === 0 ? '网络中断' : `HTTP ${r.status}`}，${wait}s 后重试 (${tries + 1}/8)`);
-          await sleep(wait * 1000);
+    activeWorkers++;
+    try {
+      while (!failed) {
+        if (activeWorkers > limit) break; // 429 降并发后, 多出来的 worker 退出, 不再领新片
+        const i = todo.shift();
+        if (i === undefined) break;
+        const body = file.slice(i * st.chunkSize, (i + 1) * st.chunkSize);
+        const len = chunkLen(i, file.size, st.chunkSize, st.chunkCount);
+        const host = pickChunkHost(i, hostEma, hostInflight);
+        hostInflight[host]++;
+        try {
+          for (let tries = 0; ; tries++) {
+            const tryHost = (host + tries) % hostCount; // 重试换一个域名, 不在同一个坏连接上死磕
+            const attemptStart = performance.now();
+            inflight.set(i, 0);
+            const r = await putChunk(chunkUrlAt(st.chunkUrls, i, st.ticket, tryHost), body, (loaded) => {
+              inflight.set(i, Math.min(loaded, len));
+              emitProgress();
+            });
+            if (r.status >= 200 && r.status < 300 && r.receipt) {
+              const dt = performance.now() - attemptStart;
+              const prev = hostEma[tryHost];
+              hostEma[tryHost] = prev === undefined ? dt : prev * 0.7 + dt * 0.3;
+              st.receipts[i] = r.receipt;
+              break;
+            }
+            const permanent = r.status === 400 || r.status === 403 || (r.status >= 200 && r.status < 300);
+            if (permanent || tries >= 8) throw new Error(`分片 ${i} 失败: ${r.status} ${r.text}`);
+            if (r.status === 429) limit = Math.max(1, limit - 1);
+            const ra = Number(r.retryAfter);
+            const wait = Number.isFinite(ra) && ra > 0 ? ra : 2 ** Math.min(tries, 5);
+            inflight.delete(i);
+            // 等待期间没有字节在传: 把原因、等待秒数和第几次重试显示出来, 不要看起来像卡死
+            emitProgress(true, `${r.status === 429 ? 'TG 限流' : r.status === 0 ? '网络中断' : `HTTP ${r.status}`}，${wait}s 后重试 (${tries + 1}/8)`);
+            await sleep(wait * 1000);
+          }
+        } catch (e) {
+          failed = true; // 一个分片彻底失败后, 其他 worker 不再领新片
+          throw e;
+        } finally {
+          hostInflight[host]--;
         }
-      } catch (e) {
-        failed = true; // 一个分片彻底失败后, 其他 worker 不再领新片
-        throw e;
+        inflight.delete(i);
+        doneBytes += len;
+        localStorage.setItem(key, JSON.stringify(st));
+        emitProgress(true);
+        await tryFold(Math.floor(i / PART));
       }
-      inflight.delete(i);
-      doneBytes += len;
-      localStorage.setItem(key, JSON.stringify(st));
-      emitProgress(true);
-      await tryFold(Math.floor(i / PART));
+    } finally {
+      activeWorkers--;
     }
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, st.chunkCount) }, worker));

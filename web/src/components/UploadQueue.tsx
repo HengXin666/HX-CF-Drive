@@ -149,9 +149,14 @@ export function UploadQueue() {
                 </span>
               </div>
               {it.p.phase !== 'done' && (
-                // ≤256 MiB 的 crypto.subtle 哈希没有中间进度 (算完才回调一次): 用不确定进度条, 不要一直停在 0%
-                <Progress className="mt-1.5" size="sm" tone={it.error ? 'destructive' : 'default'}
-                  value={it.p.phase === 'hash' && it.p.ratio === 0 ? null : it.p.ratio * 100} />
+                <>
+                  {it.p.phase === 'upload' && it.p.bps !== undefined && (
+                    <div className="mt-1 font-mono text-[11px] text-muted-foreground">{fmtSize(it.p.bps)}/s</div>
+                  )}
+                  {/* ≤256 MiB 的 crypto.subtle 哈希没有中间进度 (算完才回调一次): 用不确定进度条, 不要一直停在 0% */}
+                  <Progress className="mt-1.5" size="sm" tone={it.error ? 'destructive' : 'default'}
+                    value={it.p.phase === 'hash' && it.p.ratio === 0 ? null : it.p.ratio * 100} />
+                </>
               )}
               {it.error && (
                 <div className="mt-1 flex items-center justify-between gap-2 text-destructive">
