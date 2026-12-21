@@ -1,7 +1,7 @@
 /** REST API v1。所有接口需要 Authorization: Bearer <token> */
 import { Hono, type Context } from 'hono';
 import type { AppEnv, Env } from '../env';
-import { chunkSizeOf, num, publicOrigin } from '../env';
+import { chunkOrigins, chunkSizeOf, num, publicOrigin } from '../env';
 import { activeChannels, allBots, type BotRow, decodeBots, invalidateBotCache, invalidateChannelCache, sealToken, tgCall } from '../drivers/tg';
 import { forgetToken, requireScope } from '../lib/auth';
 import { signLink } from '../lib/sign';
@@ -359,7 +359,13 @@ api.post('/uploads', requireScope('write'), async (c) => {
   const r = await initUpload(c.env, p, { parentId: parent.id, parent, name: b.name, size: b.size, mime: b.mime, sha256: b.sha256, overwrite: b.overwrite, expiresAt });
   if (r.done) return c.json({ done: true, node: publicNode(r.node), url: await linkFor(c, r.node) });
   // chunkUrl: 公网分片地址, 只凭票据就能传 (v0.4); 调用方据此判断能否让客户端直传
-  return c.json({ ...r, chunkUrl: `${publicOrigin(c.env, c.req.url)}/api/v1/uploads/chunk` });
+  // chunkUrls: 主地址 + CHUNK_ORIGINS 里的额外子域, 客户端按片轮转, 每个子域各占浏览器一条 HTTP/2 连接
+  const origins = chunkOrigins(c.env, c.req.url);
+  return c.json({
+    ...r,
+    chunkUrl: `${origins[0]}/api/v1/uploads/chunk`,
+    chunkUrls: origins.map((o) => `${o}/api/v1/uploads/chunk`),
+  });
 });
 
 /**

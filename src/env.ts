@@ -24,6 +24,8 @@ export interface Env {
   DAV_QUOTA_GB?: string;
   /** 随机图 API (#22) 的图片目录, 如 /random。不设则 /random 返回 404 */
   RANDOM_DIR?: string;
+  /** 分片上传的额外 origin (逗号分隔, 需绑定到同一个 Worker)。浏览器对每个 origin 各开一条 HTTP/2 连接, 用来绕过单连接限速; 不设则只有主地址 */
+  CHUNK_ORIGINS?: string;
 }
 
 /** 当前请求的身份 */
@@ -37,6 +39,18 @@ export interface Principal {
 export function publicOrigin(env: Env, reqUrl: string): string {
   const u = env.PUBLIC_URL?.trim();
   return u ? u.replace(/\/+$/, '') : new URL(reqUrl).origin;
+}
+
+/**
+ * 分片上传可用的 origin 列表: 主地址 + CHUNK_ORIGINS (逗号分隔)。
+ * 去重、去尾斜杠, 只认 http(s); 每个子域在浏览器里各占一条 HTTP/2 连接, 客户端按分片序号轮转。
+ */
+export function chunkOrigins(env: Env, reqUrl: string): string[] {
+  const base = publicOrigin(env, reqUrl);
+  const extra = (env.CHUNK_ORIGINS ?? '').split(',')
+    .map((s) => s.trim().replace(/\/+$/, ''))
+    .filter((s) => /^https?:\/\/\S+$/.test(s));
+  return [...new Set([base, ...extra])];
 }
 
 export type AppEnv = { Bindings: Env; Variables: { principal: Principal } };

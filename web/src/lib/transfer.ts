@@ -4,11 +4,16 @@
 // - 大文件下载 (File System Access) 每段自动重试, 中断后进度存 IndexedDB, 再点下载接着写 (#13)
 import { api, ApiError, auth, type Node } from './api';
 import { sha256File } from './sha256';
+import { chunkUrlAt } from './chunkurl';
 import { demoDownload } from '../demo/media';
 
 export interface Progress { phase: 'hash' | 'upload' | 'done' | 'error'; ratio: number; note?: string }
 
-interface State { ticket: string; chunkSize: number; chunkCount: number; receipts: Record<number, string>; folds?: Record<number, string> }
+interface State {
+  ticket: string; chunkSize: number; chunkCount: number; receipts: Record<number, string>; folds?: Record<number, string>;
+  /** 服务端返回的分片地址列表 (主域 + CHUNK_ORIGINS 的额外子域), 旧状态没有时用同源相对地址 */
+  chunkUrls?: string[];
+}
 
 /** 和服务端 PART_SIZE 一致 */
 const PART = 256;
@@ -55,11 +60,11 @@ export async function uploadFile(file: File, dir: string, onProgress: (p: Progre
   if (!state && file.size > 0 && file.size < SINGLE_MAX) return uploadSmall(file, dir, name, !!opts.overwrite, onProgress, opts.expiresIn);
   if (!state) {
     const sha256 = file.size ? await sha256File(file, (r) => onProgress({ phase: 'hash', ratio: r })) : undefined;
-    const init = await api<{ done: boolean; ticket: string; chunkSize: number; chunkCount: number; node?: Node }>('POST', '/uploads', {
+    const init = await api<{ done: boolean; ticket: string; chunkSize: number; chunkCount: number; node?: Node; chunkUrls?: string[] }>('POST', '/uploads', {
       path: dir, name, size: file.size, mime: file.type || undefined, sha256, overwrite: !!opts.overwrite, expiresIn: opts.expiresIn,
     });
     if (init.done) { onProgress({ phase: 'done', ratio: 1, note: file.size ? '秒传' : undefined }); return init.node ?? null; }
-    state = { ticket: init.ticket, chunkSize: init.chunkSize, chunkCount: init.chunkCount, receipts: {} };
+    state = { ticket: init.ticket, chunkSize: init.chunkSize, chunkCount: init.chunkCount, receipts: {}, chunkUrls: init.chunkUrls };
     localStorage.setItem(key, JSON.stringify(state));
   }
   const st = state;
@@ -90,7 +95,7 @@ export async function uploadFile(file: File, dir: string, onProgress: (p: Progre
     for (let i = todo.shift(); i !== undefined; i = todo.shift()) {
       const body = file.slice(i * st.chunkSize, (i + 1) * st.chunkSize);
       for (let tries = 0; ; tries++) {
-        const r = await fetch(`/api/v1/uploads/chunk?i=${i}&ticket=${encodeURIComponent(st.ticket)}`, {
+        const r = await fetch(chunkUrlAt(st.chunkUrls, i, st.ticket), {
           method: 'PUT', headers: { Authorization: `Bearer ${auth.get()}` }, body,
         }).catch(() => null);
         if (r?.ok) { st.receipts[i] = ((await r.json()) as { receipt: string }).receipt; break; }
