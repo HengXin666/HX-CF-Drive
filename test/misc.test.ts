@@ -5,6 +5,7 @@ import { chunkCountOf, expectedChunkSize, indexOf, MULTIPART_MAX, openMultipart,
 import { readCapped } from '../src/services/fetchurl';
 import { multipartFrame, sliceStream } from '../src/drivers/tg';
 import { BLOCK, BodyError, ByteReader, pumpBytes } from '../src/lib/bytes';
+import { chunkOrigins } from '../src/env';
 import { fitBudget, serveNode } from '../src/services/serve';
 import type { NodeRow } from '../src/lib/tree';
 
@@ -307,5 +308,17 @@ describe('媒体直链的 CSP', () => {
     for (const mime of ['text/html; charset=utf-8', 'image/svg+xml']) {
       expect((await headersFor(mime)).get('content-security-policy')).toContain('sandbox');
     }
+  });
+});
+
+describe('分片上传地址列表 (CHUNK_ORIGINS)', () => {
+  it('默认只有主地址 (PUBLIC_URL 或请求 origin)', () => {
+    expect(chunkOrigins({ PUBLIC_URL: 'https://drive.example.com/' } as never, 'https://x.test/api/v1/uploads'))
+      .toEqual(['https://drive.example.com']);
+    expect(chunkOrigins({} as never, 'https://x.test/api/v1/uploads')).toEqual(['https://x.test']);
+  });
+  it('额外子域去重、去尾斜杠, 非法项忽略', () => {
+    const env = { PUBLIC_URL: 'https://drive.example.com', CHUNK_ORIGINS: ' https://u1.example.com/ , https://drive.example.com, ftp://bad, not-a-url ' } as never;
+    expect(chunkOrigins(env, 'https://drive.example.com/api/v1/uploads')).toEqual(['https://drive.example.com', 'https://u1.example.com']);
   });
 });

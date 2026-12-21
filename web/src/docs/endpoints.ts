@@ -45,7 +45,7 @@ export const GROUPS: Group[] = [
       { method: 'POST', path: '/api/v1/upload?path=/picgo&rename=1', scope: 'write', desc: '一次性上传: 原始 body + ?name= (推荐, Worker 不碰字节, ≤ 一片 19 MiB, 更大的回 413, 请用分片上传), 或 multipart 字段 file (≤ 64 KiB 的表单可以多个文件; 更大的原样直通 TG, 只能一个文件, ≤ 19 MiB)', resp: '{"url":"...","node":Node} 或 {"files":[...]}',
         curl: 'curl -H "Authorization: Bearer $TOKEN" --data-binary @a.png "$BASE/api/v1/upload?path=/picgo&name=a.png"' },
       { method: 'POST', path: '/api/v1/uploads', scope: 'write', desc: '分片上传 1/3: 初始化', body: '{"path":"/video","name":"a.mp4","size":52428800,"sha256":"<hex>","overwrite":false}',
-        resp: '{"done":false,"ticket":"...","chunkSize":19922944,"chunkCount":3} 或 {"done":true,"node":Node}' },
+        resp: '{"done":false,"ticket":"...","chunkSize":19922944,"chunkCount":3,"chunkUrl":"https://.../api/v1/uploads/chunk","chunkUrls":["https://.../api/v1/uploads/chunk"]} 或 {"done":true,"node":Node}' },
       { method: 'PUT', path: '/api/v1/uploads/chunk?i=0&ticket=<ticket>', scope: 'write', desc: '分片上传 2/3: 第 i 片的原始字节, 可并发, 429/503 按 Retry-After 重试', resp: '{"receipt":"..."}',
         curl: 'curl -X PUT -H "Authorization: Bearer $TOKEN" --data-binary @part0 "$BASE/api/v1/uploads/chunk?i=0&ticket=$TICKET"' },
       { method: 'POST', path: '/api/v1/uploads/commit', scope: 'write', desc: '分片上传 3/3: 提交全部回执, 缺片返回 400 并列出序号', body: '{"ticket":"...","receipts":["...","...","..."]}', resp: '{"node":Node,"url":"..."}' },

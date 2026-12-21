@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { formatLink } from '../web/src/lib/linkfmt';
 import { applyRename } from '../web/src/lib/rename';
 import { chunkLen, uploadRatio } from '../web/src/lib/progress';
+import { chunkUrlAt } from '../web/src/lib/chunkurl';
 
 describe('批量重命名', () => {
   it('序号模板, 补零, 保留扩展名', () => {
@@ -44,5 +45,18 @@ describe('上传进度', () => {
     expect(uploadRatio(50, 10, 100)).toBeCloseTo(0.6);
     expect(uploadRatio(90, 20, 100)).toBe(1);
     expect(uploadRatio(0, 0, 0)).toBe(0);
+  });
+});
+
+describe('分片 URL 轮转', () => {
+  it('多个分片域名按序号轮转', () => {
+    const urls = ['https://drive.example.com/api/v1/uploads/chunk', 'https://u1.example.com/api/v1/uploads/chunk'];
+    expect(chunkUrlAt(urls, 0, 't')).toBe('https://drive.example.com/api/v1/uploads/chunk?i=0&ticket=t');
+    expect(chunkUrlAt(urls, 1, 't')).toBe('https://u1.example.com/api/v1/uploads/chunk?i=1&ticket=t');
+    expect(chunkUrlAt(urls, 3, 't')).toBe('https://u1.example.com/api/v1/uploads/chunk?i=3&ticket=t');
+  });
+  it('没有配置 chunkUrls 时退回同源相对地址', () => {
+    expect(chunkUrlAt(undefined, 2, 'a b')).toBe('/api/v1/uploads/chunk?i=2&ticket=a%20b');
+    expect(chunkUrlAt([], 0, 't')).toBe('/api/v1/uploads/chunk?i=0&ticket=t');
   });
 });

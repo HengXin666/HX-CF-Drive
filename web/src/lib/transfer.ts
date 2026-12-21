@@ -5,11 +5,16 @@
 import { api, ApiError, auth, type Node } from './api';
 import { sha256File } from './sha256';
 import { chunkLen, uploadRatio } from './progress';
+import { chunkUrlAt } from './chunkurl';
 import { demoDownload } from '../demo/media';
 
 export interface Progress { phase: 'queued' | 'hash' | 'upload' | 'done' | 'error'; ratio: number; note?: string }
 
-interface State { ticket: string; chunkSize: number; chunkCount: number; receipts: Record<number, string>; folds?: Record<number, string> }
+interface State {
+  ticket: string; chunkSize: number; chunkCount: number; receipts: Record<number, string>; folds?: Record<number, string>;
+  /** 服务端返回的分片地址列表 (主域 + CHUNK_ORIGINS 的额外子域), 旧状态没有时用同源相对地址 */
+  chunkUrls?: string[];
+}
 
 /** 和服务端 PART_SIZE 一致 */
 const PART = 256;
@@ -50,12 +55,12 @@ interface ChunkResp { status: number; retryAfter: string | null; text: string; r
  * PUT 一个分片。用 XHR 而不是 fetch: 只有 XHR 的 upload.onprogress 能拿到这一片已发出的字节数,
  * 进度条才能按字节走 (fetch 只能等整片 19 MiB 完成才更新)。请求本身和原来完全一样: 同一个接口、同样的字节, 服务端零改动。
  */
-function putChunk(i: number, ticket: string, body: Blob, onSent: (loaded: number) => void): Promise<ChunkResp> {
+function putChunk(url: string, body: Blob, onSent: (loaded: number) => void): Promise<ChunkResp> {
   // 演示模式只拦截了 window.fetch (web/src/demo/index.tsx), XHR 走不到模拟接口; 演示没有字节级进度, 退回 fetch 即可
-  if (__DEMO__) return putChunkDemo(i, ticket, body);
+  if (__DEMO__) return putChunkDemo(url, body);
   return new Promise((resolve) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('PUT', `/api/v1/uploads/chunk?i=${i}&ticket=${encodeURIComponent(ticket)}`);
+    xhr.open('PUT', url);
     xhr.setRequestHeader('Authorization', `Bearer ${auth.get()}`);
     xhr.upload.onprogress = (e) => { if (e.lengthComputable) onSent(e.loaded); };
     xhr.onload = () => {
@@ -70,8 +75,8 @@ function putChunk(i: number, ticket: string, body: Blob, onSent: (loaded: number
 }
 
 /** 演示模式用的分片上传 (同原来的 fetch 写法) */
-async function putChunkDemo(i: number, ticket: string, body: Blob): Promise<ChunkResp> {
-  const r = await fetch(`/api/v1/uploads/chunk?i=${i}&ticket=${encodeURIComponent(ticket)}`, {
+async function putChunkDemo(url: string, body: Blob): Promise<ChunkResp> {
+  const r = await fetch(url, {
     method: 'PUT', headers: { Authorization: `Bearer ${auth.get()}` }, body,
   }).catch(() => null);
   if (!r) return { status: 0, retryAfter: null, text: '' };
@@ -95,11 +100,11 @@ export async function uploadFile(file: File, dir: string, onProgress: (p: Progre
     // 先进入 hash 阶段 (≤256 MiB 的 crypto.subtle 算完才回调一次, 队列据此显示不确定进度条)
     onProgress({ phase: 'hash', ratio: 0 });
     const sha256 = file.size ? await sha256File(file, (r) => onProgress({ phase: 'hash', ratio: r })) : undefined;
-    const init = await api<{ done: boolean; ticket: string; chunkSize: number; chunkCount: number; node?: Node }>('POST', '/uploads', {
+    const init = await api<{ done: boolean; ticket: string; chunkSize: number; chunkCount: number; node?: Node; chunkUrls?: string[] }>('POST', '/uploads', {
       path: dir, name, size: file.size, mime: file.type || undefined, sha256, overwrite: !!opts.overwrite, expiresIn: opts.expiresIn,
     });
     if (init.done) { onProgress({ phase: 'done', ratio: 1, note: file.size ? '秒传' : undefined }); return init.node ?? null; }
-    state = { ticket: init.ticket, chunkSize: init.chunkSize, chunkCount: init.chunkCount, receipts: {} };
+    state = { ticket: init.ticket, chunkSize: init.chunkSize, chunkCount: init.chunkCount, receipts: {}, chunkUrls: init.chunkUrls };
     localStorage.setItem(key, JSON.stringify(state));
   }
   const st = state;
@@ -149,7 +154,7 @@ export async function uploadFile(file: File, dir: string, onProgress: (p: Progre
       try {
         for (let tries = 0; ; tries++) {
           inflight.set(i, 0);
-          const r = await putChunk(i, st.ticket, body, (loaded) => {
+          const r = await putChunk(chunkUrlAt(st.chunkUrls, i, st.ticket), body, (loaded) => {
             inflight.set(i, Math.min(loaded, len));
             emitProgress();
           });
