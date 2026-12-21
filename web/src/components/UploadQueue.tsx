@@ -93,7 +93,7 @@ export const uploads = {
   /** 每个文件各自的目标目录 (文件夹上传, #22): 服务端按 path 自动建目录, 保留层级 */
   addTree(list: { file: File; dir: string }[]) {
     if (!list.length) return;
-    const fresh = list.map(({ file, dir }) => ({ id: ++seq, file, dir, p: { phase: 'hash', ratio: 0 } as P }));
+    const fresh = list.map(({ file, dir }) => ({ id: ++seq, file, dir, p: { phase: 'queued', ratio: 0 } as P }));
     items = [...items, ...fresh];
     waiting.push(...fresh);
     emit(true);
@@ -119,7 +119,7 @@ export const uploads = {
 const subscribe = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
 const snapshot = () => items;
 
-const PHASE: Record<P['phase'], string> = { hash: '计算哈希', upload: '上传中', done: '完成', error: '失败' };
+const PHASE: Record<P['phase'], string> = { queued: '等待中', hash: '计算哈希', upload: '上传中', done: '完成', error: '失败' };
 
 export function UploadQueue() {
   const list = useSyncExternalStore(subscribe, snapshot);
@@ -148,7 +148,11 @@ export function UploadQueue() {
                   {it.note ?? fmtSize(it.file.size)} · {it.p.note ?? PHASE[it.p.phase]}
                 </span>
               </div>
-              {it.p.phase !== 'done' && <Progress className="mt-1.5" size="sm" tone={it.error ? 'destructive' : 'default'} value={it.p.ratio * 100} />}
+              {it.p.phase !== 'done' && (
+                // ≤256 MiB 的 crypto.subtle 哈希没有中间进度 (算完才回调一次): 用不确定进度条, 不要一直停在 0%
+                <Progress className="mt-1.5" size="sm" tone={it.error ? 'destructive' : 'default'}
+                  value={it.p.phase === 'hash' && it.p.ratio === 0 ? null : it.p.ratio * 100} />
+              )}
               {it.error && (
                 <div className="mt-1 flex items-center justify-between gap-2 text-destructive">
                   <span className="truncate">{it.error}</span>
