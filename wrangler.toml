@@ -38,6 +38,8 @@ EDGE_CACHE = "0"
 PATH_CACHE = "1"
 # 1 = 维护时清扫没被任何文件引用的频道消息 (放弃的上传)。多个部署共用一个频道时必须设为 0
 ORPHAN_SWEEP = "1"
+# 分片上传的额外子域 (都已绑定到本 Worker)。浏览器对每个 origin 各开一条 HTTP/2 连接, 网页端按分片序号轮转
+CHUNK_ORIGINS = "https://u1.126330.xyz,https://u2.126330.xyz,https://u3.126330.xyz"
 # 对外地址, 生成直链/分享链接时使用 (经 Service Binding 调用时也能拿到公网可用的链接)。不设则用请求的 origin
 # WebDAV 向客户端报告的总容量 (GB, RFC 4331 quota-available-bytes = 总容量 - 已用)。不设时报 1 PiB (TG 不限容量)
 # DAV_QUOTA_GB = "1024"
