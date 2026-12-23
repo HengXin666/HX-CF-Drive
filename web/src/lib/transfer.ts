@@ -46,6 +46,9 @@ async function uploadSmall(file: File, dir: string, name: string, overwrite: boo
 
 interface ChunkResp { status: number; retryAfter: string | null; text: string; receipt?: string }
 
+/** 分片 XHR 无进展超时 (毫秒): 既没有上传进度字节变化、也没有响应, 就中止并按 status 0 走现有重试 */
+const STALL_MS = 45_000;
+
 /**
  * PUT 一个分片。用 XHR 而不是 fetch: 只有 XHR 的 upload.onprogress 能拿到这一片已发出的字节数,
  * 进度条才能按字节走 (fetch 只能等整片 19 MiB 完成才更新)。请求本身和原来完全一样: 同一个接口、同样的字节, 服务端零改动。
@@ -55,16 +58,37 @@ function putChunk(i: number, ticket: string, body: Blob, onSent: (loaded: number
   if (__DEMO__) return putChunkDemo(i, ticket, body);
   return new Promise((resolve) => {
     const xhr = new XMLHttpRequest();
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (r: ChunkResp) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      resolve(r);
+    };
+    // 每次收到上传进度就重置看门狗; 没有进展超过 STALL_MS 就中止, 交给调用方重试
+    const arm = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = setTimeout(() => {
+        xhr.abort();
+        finish({ status: 0, retryAfter: null, text: '' });
+      }, STALL_MS);
+    };
     xhr.open('PUT', `/api/v1/uploads/chunk?i=${i}&ticket=${encodeURIComponent(ticket)}`);
     xhr.setRequestHeader('Authorization', `Bearer ${auth.get()}`);
-    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onSent(e.loaded); };
+    xhr.upload.onprogress = (e) => {
+      if (!e.lengthComputable) return;
+      arm();
+      onSent(e.loaded);
+    };
     xhr.onload = () => {
       let receipt: string | undefined;
       try { receipt = (JSON.parse(xhr.responseText) as { receipt?: string }).receipt; } catch { /* 非 JSON 按失败文本处理 */ }
-      resolve({ status: xhr.status, retryAfter: xhr.getResponseHeader('Retry-After'), text: xhr.responseText, receipt });
+      finish({ status: xhr.status, retryAfter: xhr.getResponseHeader('Retry-After'), text: xhr.responseText, receipt });
     };
-    xhr.onerror = () => resolve({ status: 0, retryAfter: null, text: '' });
-    xhr.onabort = () => resolve({ status: 0, retryAfter: null, text: '' });
+    xhr.onerror = () => finish({ status: 0, retryAfter: null, text: '' });
+    xhr.onabort = () => finish({ status: 0, retryAfter: null, text: '' });
+    arm();
     xhr.send(body);
   });
 }
