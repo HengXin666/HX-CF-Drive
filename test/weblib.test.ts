@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { formatLink } from '../web/src/lib/linkfmt';
 import { applyRename } from '../web/src/lib/rename';
 import { chunkLen, uploadRatio } from '../web/src/lib/progress';
+import { stallWatch } from '../web/src/lib/stall';
 
 describe('批量重命名', () => {
   it('序号模板, 补零, 保留扩展名', () => {
@@ -44,5 +45,65 @@ describe('上传进度', () => {
     expect(uploadRatio(50, 10, 100)).toBeCloseTo(0.6);
     expect(uploadRatio(90, 20, 100)).toBe(1);
     expect(uploadRatio(0, 0, 0)).toBe(0);
+  });
+});
+
+describe('分片卡死看门狗', () => {
+  // 假时钟: tick(ms) 推进时间并触发到期的计时器
+  const clock = () => {
+    let now = 0;
+    let seq = 0;
+    const timers = new Map<number, { at: number; fn: () => void }>();
+    return {
+      t: {
+        set: (fn: () => void, ms: number) => { timers.set(++seq, { at: now + ms, fn }); return seq; },
+        clear: (id: unknown) => { timers.delete(id as number); },
+      },
+      tick(ms: number) {
+        now += ms;
+        for (const [id, x] of [...timers]) if (x.at <= now) { timers.delete(id); x.fn(); }
+      },
+    };
+  };
+  it('发送中 60s 没有进度就触发', () => {
+    const c = clock();
+    let n = 0;
+    stallWatch(() => n++, c.t);
+    c.tick(59_999);
+    expect(n).toBe(0);
+    c.tick(1);
+    expect(n).toBe(1);
+    c.tick(600_000);
+    expect(n).toBe(1);
+  });
+  it('有进度就重新计 60s', () => {
+    const c = clock();
+    let n = 0;
+    const w = stallWatch(() => n++, c.t);
+    for (let k = 0; k < 5; k++) { c.tick(50_000); w.progress(); }
+    expect(n).toBe(0);
+    c.tick(60_000);
+    expect(n).toBe(1);
+  });
+  it('字节发完后等响应的上限是 120s', () => {
+    const c = clock();
+    let n = 0;
+    const w = stallWatch(() => n++, c.t);
+    c.tick(30_000);
+    w.sent();
+    c.tick(119_999);
+    expect(n).toBe(0);
+    c.tick(1);
+    expect(n).toBe(1);
+  });
+  it('stop 之后不再触发', () => {
+    const c = clock();
+    let n = 0;
+    const w = stallWatch(() => n++, c.t);
+    w.sent();
+    w.stop();
+    w.progress();
+    c.tick(600_000);
+    expect(n).toBe(0);
   });
 });

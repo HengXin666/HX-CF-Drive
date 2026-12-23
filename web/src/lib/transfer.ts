@@ -5,6 +5,7 @@
 import { api, ApiError, auth, type Node } from './api';
 import { sha256File } from './sha256';
 import { chunkLen, uploadRatio } from './progress';
+import { stallWatch } from './stall';
 import { demoDownload } from '../demo/media';
 
 export interface Progress { phase: 'queued' | 'hash' | 'upload' | 'done' | 'error'; ratio: number; note?: string }
@@ -55,16 +56,21 @@ function putChunk(i: number, ticket: string, body: Blob, onSent: (loaded: number
   if (__DEMO__) return putChunkDemo(i, ticket, body);
   return new Promise((resolve) => {
     const xhr = new XMLHttpRequest();
+    // XHR 默认不超时: 卡住的分片会一直占着并发槽, 看门狗中止后按 status 0 走重试
+    const watch = stallWatch(() => xhr.abort());
+    const done = (r: ChunkResp) => { watch.stop(); resolve(r); };
+    const fail = () => done({ status: 0, retryAfter: null, text: '' });
     xhr.open('PUT', `/api/v1/uploads/chunk?i=${i}&ticket=${encodeURIComponent(ticket)}`);
     xhr.setRequestHeader('Authorization', `Bearer ${auth.get()}`);
-    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onSent(e.loaded); };
+    xhr.upload.onprogress = (e) => { watch.progress(); if (e.lengthComputable) onSent(e.loaded); };
+    xhr.upload.onload = () => watch.sent();
     xhr.onload = () => {
       let receipt: string | undefined;
       try { receipt = (JSON.parse(xhr.responseText) as { receipt?: string }).receipt; } catch { /* 非 JSON 按失败文本处理 */ }
-      resolve({ status: xhr.status, retryAfter: xhr.getResponseHeader('Retry-After'), text: xhr.responseText, receipt });
+      done({ status: xhr.status, retryAfter: xhr.getResponseHeader('Retry-After'), text: xhr.responseText, receipt });
     };
-    xhr.onerror = () => resolve({ status: 0, retryAfter: null, text: '' });
-    xhr.onabort = () => resolve({ status: 0, retryAfter: null, text: '' });
+    xhr.onerror = fail;
+    xhr.onabort = fail;
     xhr.send(body);
   });
 }
