@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { formatLink } from '../web/src/lib/linkfmt';
 import { applyRename } from '../web/src/lib/rename';
+import { chunkLen, uploadRatio } from '../web/src/lib/progress';
 
 describe('批量重命名', () => {
   it('序号模板, 补零, 保留扩展名', () => {
@@ -30,5 +31,18 @@ describe('链接格式', () => {
   it('普通文件', () => {
     expect(formatLink(doc, 'html')).toBe('<a href="https://x/f/2">&lt;b&gt;.txt</a>');
     expect(formatLink(doc, 'url')).toBe('https://x/f/2');
+  });
+});
+
+describe('上传进度', () => {
+  it('分片大小: 前 n-1 片是 chunkSize, 最后一片是余数', () => {
+    expect([0, 1, 2].map((i) => chunkLen(i, 40, 19, 3))).toEqual([19, 19, 2]);
+    expect(chunkLen(0, 5, 19, 1)).toBe(5);
+  });
+  it('进度 = (完成字节 + 在途字节) / 总字节, 限制在 0..1', () => {
+    expect(uploadRatio(0, 0, 100)).toBe(0);
+    expect(uploadRatio(50, 10, 100)).toBeCloseTo(0.6);
+    expect(uploadRatio(90, 20, 100)).toBe(1);
+    expect(uploadRatio(0, 0, 0)).toBe(0);
   });
 });
