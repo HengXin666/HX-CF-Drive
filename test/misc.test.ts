@@ -5,7 +5,8 @@ import { chunkCountOf, expectedChunkSize, indexOf, MULTIPART_MAX, openMultipart,
 import { readCapped } from '../src/services/fetchurl';
 import { multipartFrame, sliceStream } from '../src/drivers/tg';
 import { BLOCK, BodyError, ByteReader, pumpBytes } from '../src/lib/bytes';
-import { fitBudget } from '../src/services/serve';
+import { fitBudget, serveNode } from '../src/services/serve';
+import type { NodeRow } from '../src/lib/tree';
 
 describe('签名直链', () => {
   it('正确签名通过, 篡改失败', async () => {
@@ -284,5 +285,27 @@ describe('Content-Type 清洗', () => {
     expect(cleanMime('text/plain; charset=utf-8', 'a')).toBe('text/plain; charset=utf-8');
     expect(cleanMime('text/html\r\nX: y', 'a.jpg')).toBe('image/jpeg');
     expect(cleanMime('', 'a.unknown')).toBe('application/octet-stream');
+  });
+});
+
+describe('媒体直链的 CSP', () => {
+  const headersFor = async (mime: string) => {
+    const node: NodeRow = { id: 'n', parent_id: 'root', name: 'a', kind: 'file', size: 0, mime, blob_id: 'b', created_at: 0, updated_at: 0, deleted_at: null };
+    const res = await serveNode({} as never, node, new Request('https://x.test/f/n', { method: 'HEAD' }));
+    return res.headers;
+  };
+  it('视频/音频去掉 sandbox (新标签页内置播放器才能播), 其余限制保留', async () => {
+    for (const mime of ['video/mp4', 'audio/mpeg']) {
+      const h = await headersFor(mime);
+      const csp = h.get('content-security-policy') ?? '';
+      expect(csp).not.toContain('sandbox');
+      expect(csp).toContain("media-src 'self'");
+      expect(h.get('x-content-type-options')).toBe('nosniff');
+    }
+  });
+  it('HTML / SVG 仍然带 sandbox', async () => {
+    for (const mime of ['text/html; charset=utf-8', 'image/svg+xml']) {
+      expect((await headersFor(mime)).get('content-security-policy')).toContain('sandbox');
+    }
   });
 });

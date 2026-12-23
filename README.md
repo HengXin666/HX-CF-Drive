@@ -250,7 +250,7 @@ node scripts/e2e.mjs             # 端到端冒烟
 
 **v0.3.1** (迁移 0004)
 
-- 安全: 文件内容响应统一带 `Content-Security-Policy: sandbox` 与 `nosniff`, 上传的 html / svg 不再能在本站执行脚本读走 localStorage 里的令牌; 上传时的 Content-Type 只接受合法的 `type/subtype`
+- 安全: 文件内容响应带 `Content-Security-Policy: sandbox` 与 `nosniff` (PDF、音视频例外, 浏览器内置查看器/播放器需要; 其余 CSP 限制照旧), 上传的 html / svg 不再能在本站执行脚本读走 localStorage 里的令牌; 上传时的 Content-Type 只接受合法的 `type/subtype`
 - 隔离: 分享列表与删除按令牌范围隔离 (以前任何令牌都能列出并删除全部分享, 分享 id 即公开凭证); 吊销令牌时删除它建的分享
 - 隔离: 普通令牌签的直链带令牌 id (`t=`), 吊销令牌后最多 60 秒内失效; 管理员链接格式不变
 - 秒传按上传者隔离 (`blobs.owner`): 只认自己或管理员登记的哈希。伪造哈希只能污染自己的空间, 受限令牌重传自己的文件也能秒传了 (v0.3 里完全不能)

@@ -19,6 +19,12 @@ import { type ChunkRef, PART_SIZE } from './upload';
  */
 const CSP_CONTENT = "sandbox; default-src 'none'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'unsafe-inline'; font-src 'self' data:";
 const CSP_PDF = "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; object-src 'self'";
+/**
+ * 浏览器新标签页直接打开视频/音频时, 内置播放器把这个响应当文档加载 (<video src=同一 URL>)。
+ * 带 sandbox 会让文档落到不透明 origin, media-src 'self' 匹配不上, 一直黑屏 (与 PDF 同类问题)。
+ * 去掉 sandbox, 其余限制保留; Content-Type 是媒体且带 nosniff, 不会被当成 HTML 执行。
+ */
+const CSP_MEDIA = "default-src 'none'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'unsafe-inline'; font-src 'self' data:";
 export const SAFE_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
   'Content-Security-Policy': CSP_CONTENT,
@@ -132,6 +138,8 @@ export async function serveNode(env: Env, node: NodeRow, req: Request, opt: Serv
   };
   // PDF 内置查看器在 CSP sandbox 下无法打开, 只给它去掉 sandbox (PDF 里的脚本本身就跑在查看器沙箱里, 碰不到本站)
   if (node.mime?.startsWith('application/pdf')) base['Content-Security-Policy'] = CSP_PDF;
+  // 音视频在新标签页用浏览器内置播放器打开时同理: 去掉 sandbox, 保留其余 CSP 限制
+  else if (node.mime?.startsWith('video/') || node.mime?.startsWith('audio/')) base['Content-Security-Policy'] = CSP_MEDIA;
   // 304 与 HEAD 都不需要读 blob
   if (etagMatches(req.headers.get('If-None-Match'), etag)) return new Response(null, { status: 304, headers: base });
   // 空文件: 不碰 blob 和 TG, Range 一律忽略
