@@ -462,10 +462,22 @@ on('POST', '/admin/tokens', 'admin', async (c) => {
   const token = `hxd_${newId(32)}`;
   const id = newId();
   state().tokens.unshift({ id, name: String(b.name ?? ''), scopes: scopes.join(','), root_id: root.id, expires_at: Number(b.expiresIn) ? now() + Number(b.expiresIn) * 1000 : null, created_at: now(), token });
-  return json(200, { id, token, scopes, root: str(b.rootPath) ?? '/', note: 'token is shown only once' });
+  return json(200, { id, token, scopes, root: str(b.rootPath) ?? '/', revealable: true });
 });
 
-on('GET', '/admin/tokens', 'admin', () => json(200, { items: state().tokens.map(({ token: _t, ...r }) => r) }));
+on('GET', '/admin/tokens', 'admin', () => json(200, {
+  items: state().tokens.map(({ token: _t, legacy, ...r }) => ({ ...r, root_path: getNode(r.root_id) ? pathOf(getNode(r.root_id)!) : '/', reveal: legacy ? 'legacy' : 'ok', reveal_count: r.reveal_count ?? 0, revealed_at: r.revealed_at ?? null })),
+  revealEnabled: true,
+}));
+
+on('POST', '/admin/tokens/([^/]+)/reveal', 'admin', (_c, m) => {
+  const t = state().tokens.find((x) => x.id === m[1]);
+  if (!t) throw new HttpError(404, 'not found');
+  if (t.legacy) throw new HttpError(410, 'legacy token: created before reveal was enabled, recreate it to copy again');
+  t.reveal_count = (t.reveal_count ?? 0) + 1;
+  t.revealed_at = now();
+  return json(200, { id: t.id, token: t.token });
+});
 
 on('DELETE', '/admin/tokens/([^/]+)', 'admin', (_c, m) => {
   state().tokens = state().tokens.filter((t) => t.id !== m[1]);

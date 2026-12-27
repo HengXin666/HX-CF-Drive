@@ -63,6 +63,7 @@ Fork [HengXin666/HX-CF-Drive](https://github.com/HengXin666/HX-CF-Drive) 到自�
 | Secret | `ADMIN_TOKEN` | 是 | 管理员令牌, `openssl rand -base64 32` 生成, 也是前端登录密码 |
 | Secret | `SIGNING_KEY` | 是 | 直链签名密钥, 同上生成; 改了旧直链全部失效 |
 | Secret | `BOT_TOKENS` | 否 | 逗号分隔的 Bot token, 也可部署后在后台添加 |
+| Secret | `TOKEN_ENC_KEY` | 否 | 加密存放 API 令牌明文的密钥, `openssl rand -base64 32` 生成; 配了后台才能再次查看 / 复制令牌, 不配则令牌只在新建时显示一次。改了之后已有令牌不能再查看 (仍能用) |
 | Secret | `TG_CHANNEL_ID` | 否 | 存储频道 id (`-100...`), 手动运行勾选 "登记频道" 时用 |
 | Variable | `DEPLOY_ENABLED` | 否 | 设为 `true` 后 push 到 main 自动部署, 每日维护也才会运行; 不设只能手动触发 |
 | Variable | `CUSTOM_DOMAIN` | 否 | 绑定的自定义域名, 如 `drive.example.com`, 需托管在同一 CF 账户 |
@@ -77,6 +78,7 @@ gh secret set CLOUDFLARE_API_TOKEN
 gh secret set CLOUDFLARE_ACCOUNT_ID
 openssl rand -base64 32 | gh secret set ADMIN_TOKEN
 openssl rand -base64 32 | gh secret set SIGNING_KEY
+openssl rand -base64 32 | gh secret set TOKEN_ENC_KEY  # 可选: 后台可再次查看令牌
 gh secret set BOT_TOKENS
 gh secret set TG_CHANNEL_ID
 gh variable set DEPLOY_ENABLED --body true
@@ -98,7 +100,7 @@ gh variable set PUBLIC_URL --body https://hx-cf-drive.<子域>.workers.dev  # �
 | 自定义域名 | 设了 `CUSTOM_DOMAIN` 才执行 |
 | Cron 设置 | 默认清空 `crons`, 不占账户 Cron 名额 |
 | 构建并部署 | 构建前端到 `dist/web`, `wrangler deploy` |
-| 写入机密 | `wrangler secret bulk` 写入 `ADMIN_TOKEN`, `SIGNING_KEY`, `BOT_TOKENS` |
+| 写入机密 | `wrangler secret bulk` 写入 `ADMIN_TOKEN`, `SIGNING_KEY`, 以及配了的 `BOT_TOKENS`, `TOKEN_ENC_KEY` |
 | 初始化 Bot 与频道 | 仅勾选时执行: 同步 Bot 并登记频道, 输出每个 Bot 的管理员状态 |
 | 冒烟 | 访问首页与 `/api/v1/admin/stats`, 把部署地址写进运行摘要 |
 
@@ -181,6 +183,8 @@ openssl rand -base64 32 | npx wrangler secret put ADMIN_TOKEN
 openssl rand -base64 32 | npx wrangler secret put SIGNING_KEY
 # Bot 令牌, 逗号分隔 (也可以部署后在后台添加)
 npx wrangler secret put BOT_TOKENS
+# 可选: 加密存放 API 令牌明文, 后台才能再次查看 / 复制令牌; 不设则令牌只显示一次
+openssl rand -base64 32 | npx wrangler secret put TOKEN_ENC_KEY
 ```
 
 ### 8.5 部署

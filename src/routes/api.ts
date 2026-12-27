@@ -10,6 +10,7 @@ import {
   pathsOfIds, subtree, forgetNode,
 } from '../lib/tree';
 import { HttpError, newId, now, sha256Hex } from '../lib/util';
+import { canReveal, openApiToken, sealApiToken } from '../lib/tokenSeal';
 import { runMaintenance } from '../services/maintenance';
 import { checkUrl, fetchMore, fetchStart } from '../services/fetchurl';
 import { EXPORT_PAGE, exportPage, IMPORT_BATCH, importRows, TABLES } from '../services/backup';
@@ -710,19 +711,55 @@ api.post('/admin/tokens', requireScope('admin'), async (c) => {
   const root = b.rootPath ? await mkdirp(c.env, 'root', b.rootPath): await getNode(c.env, 'root');
   const plain = `hxd_${newId(32)}`;
   const id = newId();
-  await c.env.DB.prepare('INSERT INTO tokens (id, name, token_hash, scopes, root_id, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .bind(id, b.name, await sha256Hex(plain), scopes.join(','), root!.id, b.expiresIn ? now() + b.expiresIn * 1000 : null, now())
+  const enc = await sealApiToken(c.env, id, plain);
+  await c.env.DB.prepare('INSERT INTO tokens (id, name, token_hash, scopes, root_id, expires_at, created_at, token_enc) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(id, b.name, await sha256Hex(plain), scopes.join(','), root!.id, b.expiresIn ? now() + b.expiresIn * 1000 : null, now(), enc)
     .run();
-  return c.json({ id, token: plain, scopes, root: b.rootPath ?? '/', note: 'token is shown only once' });
+  return c.json({ id, token: plain, scopes, root: b.rootPath ?? '/', revealable: !!enc, note: enc ? 'admin can reveal it later' : 'token is shown only once' });
 });
 
+/** reveal: ok = 能再次查看; legacy = 本功能之前建的 (或建时没配密钥), 只能重建; off = 部署没配 TOKEN_ENC_KEY */
 api.get('/admin/tokens', requireScope('admin'), async (c) => {
-  const r = await c.env.DB.prepare('SELECT id, name, scopes, root_id, expires_at, created_at FROM tokens ORDER BY created_at DESC').all<{ root_id: string }>();
+  const r = await c.env.DB.prepare('SELECT id, name, scopes, root_id, expires_at, created_at, token_enc IS NOT NULL AS sealed, reveal_count, revealed_at FROM tokens ORDER BY created_at DESC')
+    .all<{ root_id: string; sealed: number }>();
   // 带上根目录的路径: 前端删除或移出某个令牌的根目录时据此提醒 (持有令牌的服务会找不到文件)
   // 所有根目录的路径一条递归 CTE 批量求 (#23, 原来每个令牌一次 pathOf)
   const paths = await pathsOfIds(c.env, r.results.map((t) => t.root_id));
-  const items = r.results.map((t) => ({ ...t, root_path: paths.get(t.root_id) ?? '/' }));
-  return c.json({ items });
+  const on = canReveal(c.env);
+  const items = r.results.map(({ sealed, ...t }) => ({ ...t, root_path: paths.get(t.root_id) ?? '/', reveal: !sealed ? 'legacy' : on ? 'ok' : 'off' }));
+  return c.json({ items, revealEnabled: on });
+});
+
+/** 查看令牌限流: 每个调用方每分钟 REVEAL_PER_MIN 次 (isolate 内), 防脚本批量导出 */
+const REVEAL_PER_MIN = 10;
+const revealHits = new Map<string, number[]>();
+function revealAllowed(who: string): boolean {
+  const t = now();
+  const list = (revealHits.get(who) ?? []).filter((x) => t - x < 60_000);
+  if (list.length >= REVEAL_PER_MIN) return false;
+  list.push(t);
+  revealHits.set(who, list);
+  return true;
+}
+
+/**
+ * 再次查看令牌明文 (#46), 只给 admin。每次查看记进 reveal_count / revealed_at, 并打一行 event=token.reveal 日志。
+ * 旧令牌 (没有密文) 410, 没配 TOKEN_ENC_KEY 503, 密钥换过解不开 409; 都只能删掉重建
+ */
+api.post('/admin/tokens/:id/reveal', requireScope('admin'), async (c) => {
+  const id = c.req.param('id')!;
+  const by = c.get('principal').id;
+  if (!revealAllowed(by)) throw new HttpError(429, 'reveal rate limited', { 'Retry-After': '60' });
+  const row = await c.env.DB.prepare('SELECT name, token_enc FROM tokens WHERE id = ?').bind(id).first<{ name: string; token_enc: string | null }>();
+  if (!row) throw new HttpError(404, 'not found');
+  if (!row.token_enc) throw new HttpError(410, 'legacy token: created before reveal was enabled, recreate it to copy again');
+  if (!canReveal(c.env)) throw new HttpError(503, 'TOKEN_ENC_KEY is not set');
+  const token = await openApiToken(c.env, id, row.token_enc);
+  if (!token) throw new HttpError(409, 'cannot decrypt (TOKEN_ENC_KEY changed?), recreate the token');
+  const at = now();
+  await c.env.DB.prepare('UPDATE tokens SET reveal_count = reveal_count + 1, revealed_at = ? WHERE id = ?').bind(at, id).run();
+  console.log(JSON.stringify({ event: 'token.reveal', id, name: row.name, by, ip: c.req.header('cf-connecting-ip') ?? null, at }));
+  return c.json({ id, token }, 200, { 'Cache-Control': 'no-store' });
 });
 
 /** 吊销令牌: 它签的直链随之失效 (见 tokenAlive), 它建的分享一并删除 */

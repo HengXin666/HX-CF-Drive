@@ -2,7 +2,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon, IconButton } from '../components/Icon';
 import { PromptDialog, type PromptRequest } from '../components/PromptDialog';
-import { RevealDialog, type RevealRequest } from '../components/RevealDialog';
+import { TokenDialog, type TokenDialogRequest } from '../components/TokenDialog';
+import { copyWithToast, MASK } from '../components/TokenUsage';
 import { Meta, Page } from '../components/Shell';
 import { type Column, DataTable } from '../components/Table';
 import { Topology } from '../components/Topology';
@@ -68,7 +69,12 @@ export function Admin({ onStats }: { onStats: (s: Stats) => void }) {
   const [stats, setStats] = useState<Stats | null>(null);
   const [tokens, setTokens] = useState<TokenRow[]>([]);
   const [prompt, setPrompt] = useState<PromptRequest | null>(null);
-  const [reveal, setReveal] = useState<RevealRequest | null>(null);
+  const [tokenDlg, setTokenDlg] = useState<TokenDialogRequest | null>(null);
+  const [revealEnabled, setRevealEnabled] = useState(true);
+  // 已点「显示」的令牌明文, 只在本页内存里, 60 秒后自动遮回
+  const [plain, setPlain] = useState<Record<string, string>>({});
+  const hideTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  useEffect(() => () => { for (const t of hideTimers.current.values()) clearTimeout(t); }, []);
   const [busy, setBusy] = useState(false);
 
   // fresh: 后台操作之后强制重拉; 首次打开复用侧栏刚拉过的用量 (见 admin.stats)
@@ -77,6 +83,7 @@ export function Admin({ onStats }: { onStats: (s: Stats) => void }) {
       const [s, t] = await Promise.all([admin.stats(fresh), admin.tokens(fresh)]);
       setStats(s);
       setTokens(t.items);
+      setRevealEnabled(t.revealEnabled !== false);
       onStats(s);
     } catch (e) {
       toast.error((e as Error).message);
@@ -97,6 +104,23 @@ export function Admin({ onStats }: { onStats: (s: Stats) => void }) {
     const bad = Object.entries(r).filter(([, v]) => !v.startsWith('ok'));
     if (bad.length) toast.warning(bad.map(([k, v]) => `${k}: ${v}`).join('\n'), { duration: 10000 });
   };
+
+  // 再次查看 (#46): 接口记审计并限流, 错误在这里提示
+  const reveal = (t: TokenRow) => admin.revealToken(t.id).catch((e: Error) => { toast.error(e.message); throw e; });
+  const toggle = async (t: TokenRow) => {
+    if (plain[t.id]) { setPlain(({ [t.id]: _, ...rest }) => rest); return; }
+    try {
+      const v = await reveal(t);
+      setPlain((p) => ({ ...p, [t.id]: v }));
+      clearTimeout(hideTimers.current.get(t.id));
+      hideTimers.current.set(t.id, setTimeout(() => setPlain(({ [t.id]: _, ...rest }) => rest), 60_000));
+    } catch { /* 已提示 */ }
+  };
+  const openUsage = (t: TokenRow) => setTokenDlg({
+    name: t.name, root: t.root_path, scopes: t.scopes.split(',').map((x) => x.trim()).join(', '),
+    reveal: t.reveal === 'ok' ? () => (plain[t.id] ? Promise.resolve(plain[t.id]) : reveal(t)) : undefined,
+  });
+  const seenHint = (t: TokenRow) => (t.reveal_count ? `已查看 ${t.reveal_count} 次, 最近 ${fmtTime(t.revealed_at ?? 0)}` : '还没有被查看过');
 
   const count = (k: string) => stats?.nodes.find((x) => x.kind === k)?.n ?? 0;
 
@@ -120,13 +144,25 @@ export function Admin({ onStats }: { onStats: (s: Stats) => void }) {
   ];
   const tokenCols: Column<TokenRow>[] = [
     { key: 'name', header: '名称', render: (t) => t.name },
-    { key: 'root', header: '根目录', render: (t) => <code className="font-mono text-xs">{t.root_path}</code> },
+    { key: 'value', header: '令牌', render: (t) => t.reveal === 'ok' ? (
+      <span className="flex items-center gap-0.5" title={seenHint(t)}>
+        <code className="max-w-40 truncate font-mono text-xs sm:max-w-64">{plain[t.id] ?? MASK}</code>
+        <IconButton name={plain[t.id] ? 'eyeOff' : 'eye'} label={plain[t.id] ? '隐藏' : '显示'} onClick={() => void toggle(t)} />
+        <IconButton name="copy" label="复制" onClick={() => void copyWithToast(plain[t.id] ?? reveal(t), `已复制令牌 ${t.name}`)} />
+      </span>
+    ) : (
+      <span className="text-xs text-muted-foreground">{t.reveal === 'legacy' ? '旧令牌，无法再次查看' : '未开启再次查看'}</span>
+    ) },
+    { key: 'root', header: '根目录', hideOnMobile: true, render: (t) => <code className="font-mono text-xs">{t.root_path}</code> },
     { key: 'scopes', header: '权限', hideOnMobile: true, render: (t) => (
       <span className="flex flex-wrap gap-1">{t.scopes.split(',').map((s) => <Badge key={s} variant="secondary" className="font-mono">{s.trim()}</Badge>)}</span>
     ) },
     { key: 'exp', header: '过期', hideOnMobile: true, render: (t) => <span className="whitespace-nowrap tabular-nums text-muted-foreground">{t.expires_at ? fmtTime(t.expires_at) : '永久'}</span> },
     { key: 'op', header: '', align: 'right', render: (t) => (
-      <IconButton name="trash" label="删除" danger onClick={() => void run(() => admin.removeToken(t.id), '已删除')} />
+      <span className="inline-flex">
+        <IconButton name="terminal" label="怎么用" onClick={() => openUsage(t)} />
+        <IconButton name="trash" label="删除" danger onClick={() => void run(() => admin.removeToken(t.id), '已删除')} />
+      </span>
     ) },
   ];
 
@@ -175,7 +211,7 @@ export function Admin({ onStats }: { onStats: (s: Stats) => void }) {
       />
       <DataTable
         title="API 令牌"
-        description="限定了根目录的令牌只能看到自己的目录; 删除或移出这些目录时文件页会提醒。"
+        description={`限定了根目录的令牌只能看到自己的目录; 删除或移出这些目录时文件页会提醒。${revealEnabled ? '令牌可再次查看和复制, 每次查看都会记录。' : '部署没有配置 TOKEN_ENC_KEY, 新令牌只显示一次 (配置方法见 docs/DEPLOY.md)。'}`}
         columns={tokenCols}
         rows={tokens}
         rowKey={(t) => t.id}
@@ -193,7 +229,7 @@ export function Admin({ onStats }: { onStats: (s: Stats) => void }) {
               const scopes = v.scopes.split(',').map((s) => s.trim()).filter(Boolean);
               const root = v.root.trim() || '/';
               const r = await admin.addToken(name, scopes, root);
-              setReveal({ title: `令牌 ${name} 已创建`, label: '令牌', value: r.token, description: `权限 ${r.scopes.join(', ') || '无'} · 根目录 ${r.root}`, once: true });
+              setTokenDlg({ name, root: r.root, scopes: r.scopes.join(', '), created: r.token, reveal: r.revealable ? () => Promise.resolve(r.token) : undefined });
               await load(true);
             },
           })}><Icon name="add" /><span className="hidden sm:inline">新建</span></Button>
@@ -213,7 +249,7 @@ export function Admin({ onStats }: { onStats: (s: Stats) => void }) {
         </div>
       </Card>
       <PromptDialog req={prompt} onClose={() => setPrompt(null)} />
-      <RevealDialog req={reveal} onClose={() => setReveal(null)} />
+      <TokenDialog req={tokenDlg} onClose={() => setTokenDlg(null)} />
     </Page>
   );
 }

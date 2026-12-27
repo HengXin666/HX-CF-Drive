@@ -17,7 +17,7 @@ export const TABLES: Record<string, { key: string[]; cols: string[] }> = {
   blobs: { key: ['id'], cols: ['id', 'size', 'sha256', 'chunk_size', 'manifest', 'ref_count', 'created_at', 'owner'] },
   blob_parts: { key: ['blob_id', 'idx'], cols: ['blob_id', 'idx', 'refs'] },
   shares: { key: ['id'], cols: ['id', 'node_id', 'password_hash', 'expires_at', 'created_at', 'token_id', 'fails', 'locked_until', 'disabled', 'remark', 'max_downloads', 'downloads'] },
-  tokens: { key: ['id'], cols: ['id', 'name', 'token_hash', 'scopes', 'root_id', 'expires_at', 'created_at'] },
+  tokens: { key: ['id'], cols: ['id', 'name', 'token_hash', 'scopes', 'root_id', 'expires_at', 'created_at', 'token_enc', 'reveal_count', 'revealed_at'] },
   channels: { key: ['id'], cols: ['id', 'title', 'status', 'created_at', 'sweep'] },
   bots: { key: ['id'], cols: ['id', 'token', 'username', 'status', 'last_error', 'created_at'] },
   stars: { key: ['owner', 'node_id'], cols: ['owner', 'node_id', 'created_at'] },

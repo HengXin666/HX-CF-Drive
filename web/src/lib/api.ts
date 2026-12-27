@@ -135,7 +135,13 @@ export interface Topology {
   /** key 为 `${botId}|${channelId}`, 值为 ok / NOT ADMIN ... / unchecked */
   perms: Record<string, string>;
 }
-export interface TokenRow { id: string; name: string; scopes: string; root_id: string; root_path: string; expires_at: number | null; created_at: number }
+/** reveal (#46): ok = 能再次查看; legacy = 本功能之前建的, 只能重建; off = 部署没配 TOKEN_ENC_KEY */
+export type Reveal = 'ok' | 'legacy' | 'off';
+export interface TokenRow {
+  id: string; name: string; scopes: string; root_id: string; root_path: string; expires_at: number | null; created_at: number;
+  reveal: Reveal; reveal_count: number; revealed_at: number | null;
+}
+export interface TokenList { items: TokenRow[]; revealEnabled: boolean }
 export interface Me { scopes: string[]; rootId: string }
 /** 当前令牌的权限: 不是管理员就不请求管理接口 */
 export const me = () => api<Me>('GET', '/me');
@@ -143,7 +149,7 @@ export const me = () => api<Me>('GET', '/me');
 // 侧栏和后台页都要用量: 30 秒内共用同一个请求 (含进行中的), 后台操作后传 fresh 强制重拉
 let statsReq: { at: number; p: Promise<Stats> } | null = null;
 const STATS_TTL = 30_000;
-let tokensReq: { tok: string | null; p: Promise<{ items: TokenRow[] }> } | null = null;
+let tokensReq: { tok: string | null; p: Promise<TokenList> } | null = null;
 
 export const admin = {
   stats: (fresh = false) => {
@@ -161,12 +167,14 @@ export const admin = {
   tokens: (fresh = false) => {
     const tok = auth.get();
     if (!fresh && tokensReq && tokensReq.tok === tok) return tokensReq.p;
-    const p = api<{ items: TokenRow[] }>('GET', '/admin/tokens');
+    const p = api<TokenList>('GET', '/admin/tokens');
     const cur = (tokensReq = { tok, p });
     p.catch(() => { if (tokensReq === cur) tokensReq = null; });
     return p;
   },
-  addToken: (name: string, scopes: string[], rootPath: string) => api<{ id: string; token: string; scopes: string[]; root: string }>('POST', '/admin/tokens', { name, scopes, rootPath }).finally(() => { tokensReq = null; }),
+  addToken: (name: string, scopes: string[], rootPath: string) => api<{ id: string; token: string; scopes: string[]; root: string; revealable?: boolean }>('POST', '/admin/tokens', { name, scopes, rootPath }).finally(() => { tokensReq = null; }),
+  /** 再次查看令牌明文 (#46); 服务端记审计, 每分钟限次 */
+  revealToken: (id: string) => api<{ id: string; token: string }>('POST', `/admin/tokens/${id}/reveal`).then((r) => r.token),
   removeToken: (id: string) => api('DELETE', `/admin/tokens/${id}`).finally(() => { tokensReq = null; }),
   maintenance: () => api<Record<string, number>>('POST', '/admin/maintenance'),
   /** 元数据导出 (#22): 逐表逐页拉完, 拼成一个备份对象 */

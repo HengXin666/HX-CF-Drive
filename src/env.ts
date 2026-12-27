@@ -5,6 +5,8 @@ export interface Env {
   ADMIN_TOKEN: string;
   SIGNING_KEY: string;
   BOT_TOKENS?: string;
+  /** 加密存放 API 令牌明文的密钥 (#46), 配了后台才能再次查看令牌; 不配则令牌只显示一次 */
+  TOKEN_ENC_KEY?: string;
 
   CHUNK_SIZE: string;
   SUBREQ_BUDGET: string;
