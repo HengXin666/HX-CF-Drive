@@ -1,5 +1,6 @@
 // 前端纯函数 (#22): 批量重命名规则, 链接格式
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { copyText } from '../web/src/lib/clipboard';
 import { formatLink } from '../web/src/lib/linkfmt';
 import { applyRename } from '../web/src/lib/rename';
 import { chunkLen, uploadRatio } from '../web/src/lib/progress';
@@ -105,5 +106,43 @@ describe('分片卡死看门狗', () => {
     w.progress();
     c.tick(600_000);
     expect(n).toBe(0);
+  });
+});
+
+describe('复制到剪贴板 (#43)', () => {
+  const fakeDoc = (ok: boolean | 'throw') => {
+    const removed: string[] = [];
+    const doc = {
+      body: { appendChild: () => {} },
+      createElement: () => ({ value: '', style: {}, setAttribute: () => {}, select: () => {}, remove() { removed.push(this.value); } }),
+      execCommand: (cmd: string) => { if (ok === 'throw') throw new Error(cmd); return ok; },
+    };
+    return { doc, removed };
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('优先用 navigator.clipboard', async () => {
+    const written: string[] = [];
+    vi.stubGlobal('navigator', { clipboard: { writeText: async (t: string) => { written.push(t); } } });
+    vi.stubGlobal('document', fakeDoc(false).doc);
+    expect(await copyText('hxd_abc')).toBe(true);
+    expect(written).toEqual(['hxd_abc']);
+  });
+  it('navigator.clipboard 拒绝时退回 execCommand, 并清掉临时输入框', async () => {
+    vi.stubGlobal('navigator', { clipboard: { writeText: async () => { throw new DOMException('denied', 'NotAllowedError'); } } });
+    const f = fakeDoc(true);
+    vi.stubGlobal('document', f.doc);
+    expect(await copyText('hxd_abc')).toBe(true);
+    expect(f.removed).toEqual(['hxd_abc']);
+  });
+  it('非 HTTPS 下没有 navigator.clipboard 也能退回', async () => {
+    vi.stubGlobal('navigator', {});
+    vi.stubGlobal('document', fakeDoc(true).doc);
+    expect(await copyText('x')).toBe(true);
+  });
+  it('都失败时返回 false 而不是抛出', async () => {
+    vi.stubGlobal('navigator', {});
+    vi.stubGlobal('document', fakeDoc('throw').doc);
+    expect(await copyText('x')).toBe(false);
   });
 });
