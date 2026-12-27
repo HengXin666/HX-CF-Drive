@@ -28,7 +28,10 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       D1_NAME: ${{ vars.D1_NAME || 'hx-cf-drive' }}
     steps:
+      # 版本号与更新记录从完整提交历史算出 (scripts/changelog.mjs), 不能浅克隆
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v6
         with:

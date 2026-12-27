@@ -152,7 +152,7 @@ async function one(m: Msg, call: Call, info: { name: string; version: string }):
 }
 
 /** 处理一个 POST 体 (单条或批量)。返回 null 表示全是通知, HTTP 层回 202 */
-export async function handleMcp(body: unknown, call: Call, info = { name: 'HX-CF-Drive', version: '0.4.0' }): Promise<unknown | null> {
+export async function handleMcp(body: unknown, call: Call, info = { name: 'HX-CF-Drive', version: '0.0.0' }): Promise<unknown | null> {
   if (Array.isArray(body)) {
     const out = (await Promise.all(body.map((m) => one(m as Msg, call, info)))).filter((x) => x !== null);
     return out.length ? out : null;

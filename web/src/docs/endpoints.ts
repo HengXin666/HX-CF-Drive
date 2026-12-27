@@ -81,6 +81,7 @@ export const GROUPS: Group[] = [
     items: [
       { method: 'GET', path: '/f/<id>/<name>?e=0&s=<sig>', scope: 'public', desc: '签名直链, 支持 Range' },
       { method: 'GET', path: '/s/<id>?p=<password>&path=<sub>', scope: 'public', desc: '分享下载, 目录分享用 path 取子文件' },
+      { method: 'GET', path: '/api/v1/version', scope: 'public', desc: '当前部署的版本, 提交与构建时间 (从提交历史算出, 每次合入 main 自动升)。完整更新记录在 /changelog.json', resp: '{"version":"0.9.0","commit":"<sha>","date":"2026-12-27T19:00:00+08:00","builtAt":"...","repo":"https://github.com/..."}' },
     ],
   },
   {

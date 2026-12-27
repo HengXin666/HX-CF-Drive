@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { PatternRouter } from 'hono/router/pattern-router';
 import { cors } from 'hono/cors';
 import type { AppEnv, Env } from './env';
+import { buildInfo } from './lib/build';
 import { HttpError } from './lib/util';
 import { api } from './routes/api';
 import { dav } from './routes/dav';
@@ -44,7 +45,9 @@ app.use(
 );
 app.use('/f/*', cors({ origin: '*', exposeHeaders: ['Content-Range', 'Content-Length', 'ETag'] }));
 
-app.get('/api/health', (c) => c.json({ ok: true, name: 'HX-CF-Drive', version: '0.4.0' }));
+app.get('/api/health', async (c) => c.json({ ok: true, name: 'HX-CF-Drive', version: (await buildInfo(c.env)).version }));
+// 当前部署的版本, 公开 (不含机密); 更新记录在静态资源 /changelog.json
+app.get('/api/v1/version', async (c) => c.json(await buildInfo(c.env), 200, { 'Cache-Control': 'no-cache' }));
 app.route('/api/v1/mcp', mcp);
 app.route('/api/v1', api);
 app.route('/dav', dav);

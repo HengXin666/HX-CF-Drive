@@ -242,37 +242,12 @@ node scripts/e2e.mjs             # 端到端冒烟
 
 ## 📝 更新记录
 
-**v0.4.0**
+网页侧栏的「更新记录」按版本列出每次改了什么, 旁边就是当前版本号; 部署了这个浏览器没看过的版本时会带个小点, 网页开着时有新部署也会提示刷新。
 
-- 分片只凭票据直传: `PUT /api/v1/uploads/chunk` 不带 `Authorization` 时只凭上传票据 (HMAC 签名, 24 小时到期, 签发令牌被吊销后最多 60 秒内作废; 每个 isolate 每分钟查 1 次令牌); `/api/v1/uploads` 返回公网分片地址 `chunkUrl`, 服务端申请上传后让手机或浏览器直接把字节传给 Drive (#16)
-- 分享页: 浏览器打开 `/s/:id` 时返回页面, 有密码输入, 文件夹列表 (面包屑, 子目录), 下载按钮, 亮暗跟随系统; 页面不执行脚本, 不加载外部资源。密码用表单 POST 提交, 输对后换成只对该分享有效的 HttpOnly Cookie, 地址栏与历史里没有密码。curl, App, 播放器等非浏览器请求以及 `?download=1` / `?raw=1` 行为不变 (#16)
-- 补上 10 GB 级 (540 片, 3 段) fold + commit 的测试, 文档写明超过 256 片必须按组 fold (#16)
-
-**v0.3.1** (迁移 0004)
-
-- 安全: 文件内容响应带 `Content-Security-Policy: sandbox` 与 `nosniff` (PDF、音视频例外, 浏览器内置查看器/播放器需要; 其余 CSP 限制照旧), 上传的 html / svg 不再能在本站执行脚本读走 localStorage 里的令牌; 上传时的 Content-Type 只接受合法的 `type/subtype`
-- 隔离: 分享列表与删除按令牌范围隔离 (以前任何令牌都能列出并删除全部分享, 分享 id 即公开凭证); 吊销令牌时删除它建的分享
-- 隔离: 普通令牌签的直链带令牌 id (`t=`), 吊销令牌后最多 60 秒内失效; 管理员链接格式不变
-- 秒传按上传者隔离 (`blobs.owner`): 只认自己或管理员登记的哈希。伪造哈希只能污染自己的空间, 受限令牌重传自己的文件也能秒传了 (v0.3 里完全不能)
-- 受限令牌的回收站, 搜索在自己子树里查, 不再被全局 LIMIT 挤掉; 恢复时原目录不在就放回令牌根目录
-- 彻底删除按 blob 年龄分批: 超过 47 小时的不再发注定失败的 `deleteMessages`, 维护结果新增 `tgExpired` / `tgFailed`, 能看到留在频道里的消息数
-- 同一张上传凭证重复提交返回 409 (以前是 500)
-- 新增只读接口 `GET /api/v1/fs/manifest?id=`: 返回每片的 Bot, TG file_id 与大小, 持有对应 Bot 令牌的客户端可以直接从 TG 并发拉取, 字节不经过 Worker (read 权限, 只限自己的子树)
-- 分享密码连续错 10 次锁 15 分钟 (状态在 D1, 多 isolate 绕不过); 密码优先从 `X-Share-Password` 头读
-- 新 scope `stats`: 只能读 `/admin/stats` (不含 Bot 报错与频道细节), 给别的服务看用量; stats 新增累计计数 `tg_expired` / `tg_failed`
-- 下载时预取下一片, 片与片之间不再串行等一个 TG 往返 (同时最多 2 个 TG 连接, 子请求数不变)
-- 新增 `scripts/e2e-security.mjs` (20 项)
-
-**v0.3** (迁移 0002, 0003)
-
-- 回收站可以立即彻底删除和清空; TG 删除改用 `deleteMessages` 批量删; 维护返回剩余量, 有积压时循环调用 (#6)
-- 放弃的上传留下的消息按消息 id 水位清扫, 维护改为每 6 小时一次 (#7)
-- 受限令牌只能秒传自己根目录里的文件, 上传的文件不登记哈希 (#8)
-- 补充适用场景, 风险与备份建议 (#9)
-- `PUBLIC_URL` 与 Service Binding 接入说明 (#10)
-- 500 不再返回原始错误, 带 `X-Request-Id`; 不再接受 `?token=` (#11)
-- 大文件分批提交 (fold) 与分段清单 `blob_parts` (#12)
-- 网页大文件下载自动重试与断点续传 (#13)
+- 版本号从 main 的提交历史推出, 不用手改: 每次合入 main 就是一次发布, `feat` 升次版本号, `fix` / `perf` 升修订号, 其他类型 (docs, ci, test ...) 不升也不进记录; 需要定版本时在合并提交正文写 `Release-As: 1.0.0`
+- squash 后的 PR 标题就是记录里的一行, 所以标题要写成用户看得懂的话; 想改写历史条目或隐藏内部改动, 改 [`changelog/notes.json`](changelog/notes.json)
+- 构建网页时 [`scripts/changelog.mjs`](scripts/changelog.mjs) 生成 `/version.json` 与 `/changelog.json`, 公开接口 `GET /api/v1/version` 读同一份; 本地 `node scripts/changelog.mjs --md` 打印 Markdown
+- v0.4.0 之前的详细说明见 [docs/history/changelog-v0.4.md](docs/history/changelog-v0.4.md)
 
 ## ⚠️ 已知限制
 

@@ -4,6 +4,7 @@ import {
   FileText, Film, Folder, FolderInput, FolderOpen, FolderPlus, FolderTree, House, Image, KeyRound, Link2, Lock, LogOut, type LucideIcon,
   Moon, Music, MoreHorizontal, Pencil, Plus, RefreshCw, RotateCcw, Search, Send, Server, Settings, Share2, ShieldCheck,
   Sun, Trash2, Upload, X, Info, Rocket, HardDrive, LoaderCircle, FolderUp, ClipboardPaste, SlidersHorizontal, LayoutGrid, List, ListFilter, Clock, Globe, Star, StarOff,
+  History, Sparkles, Wrench, Zap, GitCommitHorizontal, Tag,
 } from 'lucide-react';
 
 export const ICON = {
@@ -64,6 +65,12 @@ export const ICON = {
   globe: Globe,
   star: Star,
   starOff: StarOff,
+  history: History,
+  sparkles: Sparkles,
+  wrench: Wrench,
+  zap: Zap,
+  commit: GitCommitHorizontal,
+  tag: Tag,
 } satisfies Record<string, LucideIcon>;
 
 export type IconName = keyof typeof ICON;
