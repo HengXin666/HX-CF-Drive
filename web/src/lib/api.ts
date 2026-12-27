@@ -166,7 +166,7 @@ export const admin = {
     p.catch(() => { if (tokensReq === cur) tokensReq = null; });
     return p;
   },
-  addToken: (name: string, scopes: string[], rootPath: string) => api<{ token: string }>('POST', '/admin/tokens', { name, scopes, rootPath }).finally(() => { tokensReq = null; }),
+  addToken: (name: string, scopes: string[], rootPath: string) => api<{ id: string; token: string; scopes: string[]; root: string }>('POST', '/admin/tokens', { name, scopes, rootPath }).finally(() => { tokensReq = null; }),
   removeToken: (id: string) => api('DELETE', `/admin/tokens/${id}`).finally(() => { tokensReq = null; }),
   maintenance: () => api<Record<string, number>>('POST', '/admin/maintenance'),
   /** 元数据导出 (#22): 逐表逐页拉完, 拼成一个备份对象 */

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Icon } from '../components/Icon';
 import { Meta, Page } from '../components/Shell';
 import { curlOf, type Endpoint, GROUPS, type Method } from '../docs/endpoints';
+import { copyText } from '../lib/clipboard';
 import { Badge, Button, Card, toast } from '../ui';
 
 const METHOD_TONE: Record<Method, string> = {
@@ -15,7 +16,7 @@ const METHOD_TONE: Record<Method, string> = {
 const SCOPE_DOT = { read: 'info', write: 'success', admin: 'warning', stats: 'muted', public: 'success' } as const;
 
 function copy(text: string) {
-  void navigator.clipboard.writeText(text).then(() => toast.success('已复制'));
+  void copyText(text).then((ok) => (ok ? toast.success('已复制') : toast.error('浏览器不允许写剪贴板')));
 }
 
 function Code({ children }: { children: string }) {

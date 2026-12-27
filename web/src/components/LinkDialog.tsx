@@ -1,6 +1,7 @@
 // 复制链接弹窗 (#22): 一个或一批文件的永久直链, 可选 URL / Markdown / HTML / BBCode, 一键复制全部
 import { useEffect, useState } from 'react';
 import { fs, type Node } from '../lib/api';
+import { copyText } from '../lib/clipboard';
 import { FORMATS, formatLinks, type LinkFormat, type LinkItem } from '../lib/linkfmt';
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Textarea, toast, ToggleGroup, ToggleGroupItem } from '../ui';
 import { Icon } from './Icon';
@@ -56,7 +57,7 @@ export function LinkDialog({ nodes, onClose }: { nodes: Node[] | null; onClose: 
         <Textarea readOnly aria-label="链接" className="max-h-72 min-h-28 font-mono text-xs" value={err || (items ? text : '生成中…')} onFocus={(e) => e.currentTarget.select()} />
         <DialogFooter>
           <Button type="button" variant="ghost" onClick={onClose}>关闭</Button>
-          <Button type="button" disabled={!items?.length} onClick={() => void navigator.clipboard.writeText(text).then(() => { toast.success(`已复制 ${items!.length} 条链接`); onClose(); }, (e) => toast.error((e as Error).message))}>
+          <Button type="button" disabled={!items?.length} onClick={() => void copyText(text).then((ok) => { if (!ok) { toast.error('浏览器不允许写剪贴板, 请在上面的框里手动复制'); return; } toast.success(`已复制 ${items!.length} 条链接`); onClose(); })}>
             <Icon name="copy" /> 复制{items && items.length > 1 ? '全部' : ''}
           </Button>
         </DialogFooter>

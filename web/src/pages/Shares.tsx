@@ -4,6 +4,7 @@ import { Icon, IconButton } from '../components/Icon';
 import { Meta, Page } from '../components/Shell';
 import { type Column, DataTable } from '../components/Table';
 import { fmtTime, type ShareRow, shares } from '../lib/api';
+import { copyText } from '../lib/clipboard';
 import { Badge, toast } from '../ui';
 
 const ShareEditDialog = lazy(() => import('../components/ShareEditDialog').then((m) => ({ default: m.ShareEditDialog })));
@@ -63,7 +64,7 @@ export function Shares() {
       render: (s) => <span className="whitespace-nowrap tabular-nums text-muted-foreground">{fmtTime(s.created_at)}</span> },
     { key: 'op', header: '', align: 'right', render: (s) => (
       <div className="flex justify-end gap-0.5" onClick={(e) => e.stopPropagation()}>
-        <IconButton name="copy" label="复制链接" onClick={() => void navigator.clipboard.writeText(url(s.id)).then(() => toast.success('链接已复制'))} />
+        <IconButton name="copy" label="复制链接" onClick={() => void copyText(url(s.id)).then((ok) => (ok ? toast.success('链接已复制') : toast.error('浏览器不允许写剪贴板')))} />
         <IconButton name="rename" label="编辑" onClick={() => edit(s)} />
         <IconButton name="trash" label="撤销" danger onClick={() => void revoke(s)} />
       </div>
