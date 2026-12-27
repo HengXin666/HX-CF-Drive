@@ -6,6 +6,7 @@ import { Loader2 } from 'lucide-react';
 import { type ComponentProps, useEffect, useState } from 'react';
 
 export { Backdrop } from '@hx/ui/effects/backdrop';
+export { Alert, AlertDescription, AlertTitle } from '@hx/ui/ui/alert';
 export { Badge } from '@hx/ui/ui/badge';
 export { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@hx/ui/ui/card';
 export { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@hx/ui/ui/dialog';

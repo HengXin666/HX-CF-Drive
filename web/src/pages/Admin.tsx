@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon, IconButton } from '../components/Icon';
 import { PromptDialog, type PromptRequest } from '../components/PromptDialog';
+import { RevealDialog, type RevealRequest } from '../components/RevealDialog';
 import { Meta, Page } from '../components/Shell';
 import { type Column, DataTable } from '../components/Table';
 import { Topology } from '../components/Topology';
@@ -67,6 +68,7 @@ export function Admin({ onStats }: { onStats: (s: Stats) => void }) {
   const [stats, setStats] = useState<Stats | null>(null);
   const [tokens, setTokens] = useState<TokenRow[]>([]);
   const [prompt, setPrompt] = useState<PromptRequest | null>(null);
+  const [reveal, setReveal] = useState<RevealRequest | null>(null);
   const [busy, setBusy] = useState(false);
 
   // fresh: 后台操作之后强制重拉; 首次打开复用侧栏刚拉过的用量 (见 admin.stats)
@@ -187,9 +189,11 @@ export function Admin({ onStats }: { onStats: (s: Stats) => void }) {
               { key: 'root', label: '限定根目录', value: '/' },
             ],
             onOk: async (v) => {
-              const r = await admin.addToken(v.name.trim(), v.scopes.split(',').map((s) => s.trim()).filter(Boolean), v.root.trim() || '/');
-              await navigator.clipboard.writeText(r.token);
-              toast.success('令牌已复制到剪贴板, 只显示这一次', { duration: 8000 });
+              const name = v.name.trim();
+              const scopes = v.scopes.split(',').map((s) => s.trim()).filter(Boolean);
+              const root = v.root.trim() || '/';
+              const r = await admin.addToken(name, scopes, root);
+              setReveal({ title: `令牌 ${name} 已创建`, label: '令牌', value: r.token, description: `权限 ${r.scopes.join(', ') || '无'} · 根目录 ${r.root}`, once: true });
               await load(true);
             },
           })}><Icon name="add" /><span className="hidden sm:inline">新建</span></Button>
@@ -209,6 +213,7 @@ export function Admin({ onStats }: { onStats: (s: Stats) => void }) {
         </div>
       </Card>
       <PromptDialog req={prompt} onClose={() => setPrompt(null)} />
+      <RevealDialog req={reveal} onClose={() => setReveal(null)} />
     </Page>
   );
 }
