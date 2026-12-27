@@ -11,7 +11,8 @@ import { type IconName } from '../icons';
 
 import { Icon, IconButton } from './Icon';
 
-export interface NavItem { id: string; label: string; hint: string; icon: IconName; group: string }
+/** dot: 有没看过的内容 (如新版本的更新记录) */
+export interface NavItem { id: string; label: string; hint: string; icon: IconName; group: string; dot?: boolean }
 
 export function ThemeToggle() {
   const { resolved, setMode } = useTheme();
@@ -31,7 +32,10 @@ function NavButton({ item, active, onNav, onHover }: { item: NavItem; active: bo
     <SidebarMenuButton isActive={active} onPointerEnter={() => onHover?.(item.id)} onClick={() => { onNav(item.id); if (isMobile) setOpenMobile(false); }}>
       <Icon name={item.icon} />
       <span>{item.label}</span>
-      <span className="ml-auto font-mono text-[10.5px] text-muted-foreground">{item.hint}</span>
+      <span className="ml-auto flex items-center gap-1.5 font-mono text-[10.5px] text-muted-foreground">
+        {item.dot && <span className="size-1.5 rounded-full bg-brand" aria-label="有更新" />}
+        {item.hint}
+      </span>
     </SidebarMenuButton>
   );
 }

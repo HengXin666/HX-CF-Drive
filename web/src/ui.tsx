@@ -16,6 +16,7 @@ export {
 export { Field } from '@hx/ui/ui/field';
 export { Input } from '@hx/ui/ui/input';
 export { Progress } from '@hx/ui/ui/progress';
+export { Skeleton } from '@hx/ui/ui/skeleton';
 export { Slider } from '@hx/ui/ui/slider';
 export { Switch } from '@hx/ui/ui/switch';
 export { Textarea } from '@hx/ui/ui/textarea';

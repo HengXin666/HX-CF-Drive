@@ -6,6 +6,7 @@ import { Hono } from 'hono';
 import { PatternRouter } from 'hono/router/pattern-router';
 import type { AppEnv } from '../env';
 import { requireScope, SCOPE_HEADER } from '../lib/auth';
+import { buildInfo } from '../lib/build';
 import { type Call, handleMcp } from '../lib/mcpcore';
 import { warming } from '../lib/rt';
 import { HttpError } from '../lib/util';
@@ -50,7 +51,7 @@ mcp.post('/', requireScope(), async (c) => {
   } catch {
     return c.json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error' } }, 400);
   }
-  const out = await handleMcp(msg, call);
+  const out = await handleMcp(msg, call, { name: 'HX-CF-Drive', version: (await buildInfo(c.env)).version });
   if (out === null) return c.body(null, 202);
   return c.json(out);
 });

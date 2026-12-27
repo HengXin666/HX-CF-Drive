@@ -5,6 +5,7 @@ import { Icon } from './components/Icon';
 import { Shell, type NavItem } from './components/Shell';
 import { admin, ApiError, auth, fmtSize, me, type Stats } from './lib/api';
 import { clearImages } from './lib/imgcache';
+import { BUILD, hasUnseen, watchDeploys } from './lib/version';
 import { Files } from './pages/Files';
 import { Login } from './pages/Login';
 
@@ -14,15 +15,17 @@ const ApiDocs = lazy(() => import('./pages/ApiDocs').then((m) => ({ default: m.A
 const Shares = lazy(() => import('./pages/Shares').then((m) => ({ default: m.Shares })));
 const Trash = lazy(() => import('./pages/Trash').then((m) => ({ default: m.Trash })));
 const Stars = lazy(() => import('./pages/Stars').then((m) => ({ default: m.Stars })));
+const Changelog = lazy(() => import('./pages/Changelog').then((m) => ({ default: m.Changelog })));
 /** 鼠标移到侧栏菜单上时预取对应页面, 点下去基本不用等 */
 const PREFETCH: Record<string, () => Promise<unknown>> = {
   admin: () => import('./pages/Admin'), docs: () => import('./pages/ApiDocs'), shares: () => import('./pages/Shares'), trash: () => import('./pages/Trash'), stars: () => import('./pages/Stars'),
+  changelog: () => import('./pages/Changelog'),
 };
 
 const Loading = () => (
   <div className="flex items-center gap-2 p-6 text-sm text-muted-foreground"><Icon name="spinner" className="size-4 animate-spin" />加载中…</div>
 );
-import { Toaster } from './ui';
+import { toast, Toaster } from './ui';
 
 function useHash(): [string, (h: string) => void] {
   const [hash, setHash] = useState(() => location.hash.slice(1) || '/files/');
@@ -39,6 +42,18 @@ export function App() {
   const [stats, setStats] = useState<Stats | null>(null);
   const [scopes, setScopes] = useState<string[] | null>(null);
   const [hash, nav] = useHash();
+  const [unseen, setUnseen] = useState(hasUnseen);
+  const seen = useCallback(() => setUnseen(false), []);
+
+  // 网页开着时又部署了新版本: 提示刷新 (#45)
+  useEffect(() => {
+    if (!authed) return;
+    return watchDeploys((v) => toast.info(`新版本 v${v} 已部署`, {
+      description: '刷新页面后生效',
+      duration: Infinity,
+      action: { label: '刷新', onClick: () => location.reload() },
+    }));
+  }, [authed]);
 
   // 先问自己有什么权限, 有 admin / stats 才拉用量 (统计是维护任务写的快照, 只在打开页面和后台操作后刷新)
   useEffect(() => {
@@ -71,6 +86,7 @@ export function App() {
     { id: 'trash', label: '回收站', hint: 'trash', icon: 'trash', group: '网盘' },
     ...(isAdmin ? [{ id: 'admin', label: '后台', hint: 'admin', icon: 'admin', group: '管理' } as NavItem] : []),
     { id: 'docs', label: '接口文档', hint: 'api', icon: 'docs', group: '管理' },
+    { id: 'changelog', label: '更新记录', hint: `v${BUILD.version}`, icon: 'history', group: '管理', dot: unseen },
   ];
   const fileCount = stats?.nodes.find((x) => x.kind === 'file')?.n ?? 0;
 
@@ -96,7 +112,8 @@ export function App() {
       )}
     >
       <Suspense fallback={<Loading />}>
-        {page === 'trash' ? <Trash /> : page === 'stars' ? <Stars go={go} /> : page === 'shares' ? <Shares /> : page === 'docs' ? <ApiDocs />
+        {page === 'changelog' ? <Changelog focus={hash.split('/')[2]} onSeen={seen} />
+          : page === 'trash' ? <Trash /> : page === 'stars' ? <Stars go={go} /> : page === 'shares' ? <Shares /> : page === 'docs' ? <ApiDocs />
           : page === 'admin' && scopes === null ? <Loading /> // 权限还没回来: 先等, 免得先挂文件页白拉一次目录
           : page === 'admin' && isAdmin ? <Admin onStats={setStats} /> : <Files path={filePath} go={go} isAdmin={isAdmin} />}
       </Suspense>

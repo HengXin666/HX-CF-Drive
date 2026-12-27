@@ -40,6 +40,7 @@ node scripts/hxd.mjs share /a.zip [密码] [天数]
 | 操作 | 请求 |
 | --- | --- |
 | 当前令牌 | `GET /api/v1/me` → `{"scopes":["read","write"],"rootId":"..."}` (不查库; 先用它判断能做什么, 别靠 403 试探) |
+| 版本 | `GET /api/v1/version` (不要令牌) → `{"version":"0.9.0","commit":"...","builtAt":"..."}`; 更新记录在 `/changelog.json` |
 | 列目录 | `GET /api/v1/fs/list?path=/a`; 大目录分页: `&limit=1~1000`, 响应带 `next`, 下一页加 `&after=<next>`, 没有 `next` 即结束 |
 | 节点信息 | `GET /api/v1/fs/stat?path=/a/b.png` |
 | 建目录 | `POST /api/v1/fs/mkdir {"path":"/a/b"}` |
