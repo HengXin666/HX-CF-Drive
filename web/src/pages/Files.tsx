@@ -6,6 +6,7 @@ import { Grid } from '../components/Grid';
 import { ImageCell } from '../components/ImageCell';
 import type { PreviewTarget } from '../components/Preview';
 import { PromptDialog, type PromptRequest } from '../components/PromptDialog';
+import { RevealDialog, type RevealRequest } from '../components/RevealDialog';
 import { Meta, Page } from '../components/Shell';
 import { type Column, DataTable } from '../components/Table';
 import { UploadQueue, uploads } from '../components/UploadQueue';
@@ -60,11 +61,6 @@ const batchErr = (items: Node[], failed: { id: string; error: string }[]) => fai
   .map((f) => `${items.find((n) => n.id === f.id)?.name ?? f.id}: ${ERR[f.error] ?? f.error}`).join('\n') + (failed.length > 5 ? `\n等 ${failed.length} 项` : '');
 const names = (ts: TokenRow[]) => [...new Set(ts.map((t) => `${t.name} (${t.root_path})`))].join(', ');
 
-async function copy(text: string, what: string) {
-  await navigator.clipboard.writeText(text);
-  toast.success(`${what}已复制`);
-}
-
 /** 顶栏路径: 每段可点; 窄屏只留根和最后两段, 中间折成 … */
 function Crumbs({ path, go }: { path: string; go: (p: string) => void }) {
   const parts = path.split('/').filter(Boolean);
@@ -100,6 +96,7 @@ export function Files({ path, go, isAdmin }: { path: string; go: (p: string) => 
   // 按类型筛选 (#22): 当前目录本地筛选 (0 请求), 搜索时也带上
   const [cat, setCat] = useState<Category | ''>('');
   const [prompt, setPrompt] = useState<PromptRequest | null>(null);
+  const [reveal, setReveal] = useState<RevealRequest | null>(null);
   const [moving, setMoving] = useState<Item[] | null>(null);
   const [copying, setCopying] = useState<Item[] | null>(null);
   const [renaming, setRenaming] = useState<Node[] | null>(null);
@@ -253,10 +250,10 @@ export function Files({ path, go, isAdmin }: { path: string; go: (p: string) => 
   const share = (n: Node) => setPrompt({
     title: `分享 ${n.name}`,
     fields: [{ key: 'pw', label: '密码', description: '留空则任何拿到链接的人都能看', type: 'password' }, { key: 'days', label: '有效天数', description: '留空为永久', type: 'number' }],
-    okText: '创建并复制链接',
+    okText: '创建',
     onOk: async (v) => {
       const r = await shares.create(n.id, v.pw || undefined, v.days ? Number(v.days) * 86400 : undefined);
-      await copy(r.url, '分享链接');
+      setReveal({ title: `已分享 ${n.name}`, label: '分享链接', value: r.url, description: '之后也能在「分享」页复制这条链接。' });
     },
   });
 
@@ -620,6 +617,7 @@ export function Files({ path, go, isAdmin }: { path: string; go: (p: string) => 
         )}
       </ContextMenu>
       <PromptDialog req={prompt} onClose={() => setPrompt(null)} />
+      <RevealDialog req={reveal} onClose={() => setReveal(null)} />
       <Suspense fallback={null}>
         {used.move && (
           <MoveDialog
