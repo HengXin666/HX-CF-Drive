@@ -18,7 +18,7 @@ export interface DBlob { id: string; size: number; refs: number; virtual?: boole
 export interface DShare { id: string; nodeId: string; password: string | null; expiresAt: number | null; createdAt: number; disabled?: boolean; remark?: string | null; maxDownloads?: number | null; downloads?: number }
 export interface DBot { id: string; username: string | null; status: string; last_error: string | null }
 export interface DChannel { id: string; title: string; status: string }
-export interface DToken { id: string; name: string; scopes: string; root_id: string; expires_at: number | null; created_at: number; token: string }
+export interface DToken { id: string; name: string; scopes: string; root_id: string; expires_at: number | null; created_at: number; token: string; legacy?: boolean; reveal_count?: number; revealed_at?: number | null }
 export interface DTicket { ticket: string; parentId: string; name: string; size: number; mime: string | null; overwrite: boolean; chunkSize: number; chunkCount: number; expiresAt?: number | null }
 
 export interface Meta {

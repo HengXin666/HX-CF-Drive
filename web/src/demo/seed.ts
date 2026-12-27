@@ -153,7 +153,7 @@ export async function seed(): Promise<void> {
       { id: '-1009876543210', title: 'HX Drive 存储 B', status: 'readonly' },
     ],
     tokens: [
-      { id: 'tok_picgo', name: 'picgo', scopes: 'read,write', root_id: ROOT, expires_at: null, created_at: t0 - 20 * DAY, token: 'hxd_demo_picgo' },
+      { id: 'tok_picgo', name: 'picgo', scopes: 'read,write', root_id: ROOT, expires_at: null, created_at: t0 - 20 * DAY, token: 'hxd_demo_picgo', legacy: true },
       { id: 'tok_agent', name: 'backup-agent', scopes: 'read', root_id: ROOT, expires_at: t0 + 300 * DAY, created_at: t0 - 6 * DAY, token: 'hxd_demo_agent' },
     ],
   };

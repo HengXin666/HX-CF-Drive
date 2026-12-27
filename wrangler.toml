@@ -49,3 +49,4 @@ ORPHAN_SWEEP = "1"
 #   ADMIN_TOKEN   管理员令牌
 #   SIGNING_KEY   直链签名密钥
 #   BOT_TOKENS    逗号分隔的 Bot Token (也可以在后台 /api/v1/admin/bots 添加)
+#   TOKEN_ENC_KEY 可选, 加密存放 API 令牌明文, 后台才能再次查看令牌 (#46)

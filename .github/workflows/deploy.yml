@@ -105,9 +105,11 @@ jobs:
           ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
           BOT_TOKENS: ${{ secrets.BOT_TOKENS }}
+          TOKEN_ENC_KEY: ${{ secrets.TOKEN_ENC_KEY }}
         run: |
           jq -n '{ADMIN_TOKEN: env.ADMIN_TOKEN, SIGNING_KEY: env.SIGNING_KEY}
-            + (if (env.BOT_TOKENS // "") != "" then {BOT_TOKENS: env.BOT_TOKENS} else {} end)' > /tmp/secrets.json
+            + (if (env.BOT_TOKENS // "") != "" then {BOT_TOKENS: env.BOT_TOKENS} else {} end)
+            + (if (env.TOKEN_ENC_KEY // "") != "" then {TOKEN_ENC_KEY: env.TOKEN_ENC_KEY} else {} end)' > /tmp/secrets.json
           npx wrangler secret bulk /tmp/secrets.json
           rm -f /tmp/secrets.json
 

@@ -140,6 +140,22 @@ describe('复制到剪贴板 (#43)', () => {
     vi.stubGlobal('document', fakeDoc(true).doc);
     expect(await copyText('x')).toBe(true);
   });
+  it('内容要先请求时 (#46): 有 ClipboardItem 就在点击当下写入, 内容到了再填', async () => {
+    const items: unknown[] = [];
+    vi.stubGlobal('ClipboardItem', class { constructor(public parts: Record<string, Promise<Blob>>) {} });
+    vi.stubGlobal('navigator', { clipboard: { writeText: async () => { throw new Error('不该走这里'); }, write: async (list: { parts: Record<string, Promise<Blob>> }[]) => { items.push(await (await list[0].parts['text/plain']).text()); } } });
+    expect(await copyText(Promise.resolve('hxd_later'))).toBe(true);
+    expect(items).toEqual(['hxd_later']);
+  });
+  it('内容要先请求时: 没有 ClipboardItem 就等内容再写; 请求失败把错误抛给调用方', async () => {
+    const written: string[] = [];
+    vi.stubGlobal('navigator', { clipboard: { writeText: async (t: string) => { written.push(t); } } });
+    expect(await copyText(Promise.resolve('hxd_later'))).toBe(true);
+    expect(written).toEqual(['hxd_later']);
+    vi.stubGlobal('ClipboardItem', class { constructor(public parts: Record<string, Promise<Blob>>) {} });
+    vi.stubGlobal('navigator', { clipboard: { writeText: async () => {}, write: async (list: { parts: Record<string, Promise<Blob>> }[]) => { await list[0].parts['text/plain']; } } });
+    await expect(copyText(Promise.reject(new Error('reveal rate limited')))).rejects.toThrow('reveal rate limited');
+  });
   it('都失败时返回 false 而不是抛出', async () => {
     vi.stubGlobal('navigator', {});
     vi.stubGlobal('document', fakeDoc('throw').doc);
