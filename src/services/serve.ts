@@ -131,7 +131,7 @@ export async function serveNode(env: Env, node: NodeRow, req: Request, opt: Serv
     'Content-Type': node.mime ?? 'application/octet-stream',
     'Accept-Ranges': 'bytes',
     ETag: etag,
-    'Last-Modified': new Date(node.updated_at).toUTCString(),
+    'Last-Modified': new Date(node.mtime ?? node.updated_at).toUTCString(),
     'Content-Disposition': `${opt.download ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(node.name)}`,
     'Cache-Control': opt.cacheControl ?? (opt.edgeCache ? 'public, max-age=86400' : 'private, max-age=0'),
     ...SAFE_HEADERS,

@@ -8,10 +8,11 @@ import type { AppEnv } from '../env';
 import { chunkSizeOf, num } from '../env';
 import { requireScope } from '../lib/auth';
 import {
-  assertAccess, childByName, listChildren, mkdir, moveNode, type NodeRow, resolvePath, trashNode,
+  childByName, forgetNode, listChildren, mkdir, moveNode, type NodeRow, resolvePath, trashNode,
 } from '../lib/tree';
 import { HttpError, newId, splitPath } from '../lib/util';
 import { serveNode } from '../services/serve';
+import { esc, hrefOf, ocMtime, propXml, proppatchMtime } from './davXml';
 import { usedBytes } from '../services/stats';
 import { uploadStream } from '../services/upload';
 import { copyTree } from './api';
@@ -28,27 +29,6 @@ const PREFIX = '/dav';
 /** 没设 DAV_QUOTA_GB 时报告的总容量: TG 不限容量, 报 1 PiB, 客户端显示的剩余空间就是它减已用 */
 const DAV_UNLIMITED = 2 ** 50;
 const rel = (c: C) => decodeURIComponent(new URL(c.req.url).pathname.slice(PREFIX.length) || '/');
-
-function esc(s: string) {
-  return s.replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[m]!));
-}
-
-function hrefOf(path: string, isDir: boolean) {
-  const enc = splitPath(path).map(encodeURIComponent).join('/');
-  return `${PREFIX}/${enc}${isDir && enc ? '/' : ''}`;
-}
-
-function propXml(n: NodeRow, path: string) {
-  const isDir = n.kind === 'dir';
-  return `<D:response><D:href>${esc(hrefOf(path, isDir))}</D:href><D:propstat><D:prop>
-<D:displayname>${esc(n.name || '/')}</D:displayname>
-<D:resourcetype>${isDir ? '<D:collection/>' : ''}</D:resourcetype>
-${isDir ? '' : `<D:getcontentlength>${n.size}</D:getcontentlength><D:getcontenttype>${esc(n.mime ?? 'application/octet-stream')}</D:getcontenttype><D:getetag>"${n.blob_id}"</D:getetag>`}
-<D:getlastmodified>${new Date(n.updated_at).toUTCString()}</D:getlastmodified>
-<D:creationdate>${new Date(n.created_at).toISOString()}</D:creationdate>
-<D:supportedlock><D:lockentry><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockentry></D:supportedlock>
-</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>`;
-}
 
 async function nodeAt(c: C, path: string) {
   const p = c.get('principal');
@@ -85,7 +65,7 @@ dav.on('PROPFIND', '/*', requireScope('read'), async (c) => {
       'Content-Type': 'application/xml; charset=utf-8',
     });
   }
-  const parts = [propXml(node, path)];
+  const parts = [propXml(node, hrefOf(PREFIX, path, node.kind === 'dir'))];
   // RFC 4331 配额属性不属于 allprop, 只有请求体里点名要了才算 (rclone about, Finder, Windows 资源管理器会要)
   const body = c.req.header('Content-Length') === '0' ? '' : await c.req.text().catch(() => '');
   if (node.kind === 'dir' && /quota-(used|available)-bytes/.test(body)) {
@@ -95,7 +75,7 @@ dav.on('PROPFIND', '/*', requireScope('read'), async (c) => {
   }
   if (node.kind === 'dir' && depth !== '0') {
     const base = path.endsWith('/') ? path : path + '/';
-    for (const ch of await listChildren(c.env, node.id)) parts.push(propXml(ch, base + ch.name));
+    for (const ch of await listChildren(c.env, node.id)) parts.push(propXml(ch, hrefOf(PREFIX, base + ch.name, ch.kind === 'dir')));
   }
   return c.body(`<?xml version="1.0" encoding="utf-8"?>\n<D:multistatus xmlns:D="DAV:">${parts.join('')}</D:multistatus>`, 207, {
     'Content-Type': 'application/xml; charset=utf-8',
@@ -104,11 +84,19 @@ dav.on('PROPFIND', '/*', requireScope('read'), async (c) => {
 
 dav.on('PROPPATCH', '/*', requireScope('write'), async (c) => {
   const path = rel(c);
+  const node = await nodeAt(c, path);
+  if (!node) return c.body(null, 404);
+  // 只真正保存修改时间, 其他属性照旧假装成功 (Windows 写文件后会设一串 Win32 属性)
+  const ms = proppatchMtime(await c.req.text().catch(() => ''));
+  if (ms !== null && node.id !== c.get('principal').rootId) {
+    await c.env.DB.prepare('UPDATE nodes SET mtime = ? WHERE id = ?').bind(ms, node.id).run();
+    forgetNode(node.id);
+  }
   return c.body(
-    `<?xml version="1.0" encoding="utf-8"?>\n<D:multistatus xmlns:D="DAV:"><D:response><D:href>${esc(hrefOf(path, false))}</D:href><D:propstat><D:prop/><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>`,
+    `<?xml version="1.0" encoding="utf-8"?>\n<D:multistatus xmlns:D="DAV:"><D:response><D:href>${esc(hrefOf(PREFIX, path, node.kind === 'dir'))}</D:href><D:propstat><D:prop/><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>`,
     207,
     { 'Content-Type': 'application/xml; charset=utf-8' },
-);
+  );
 });
 
 dav.on(['GET', 'HEAD'], '/*', requireScope('read'), async (c) => {
@@ -146,8 +134,9 @@ dav.put('/*', requireScope('write'), async (c) => {
     body = new Blob([buf]).stream();
   }
   const existed = !!(await childByName(c.env, dir.id, name));
-  await uploadStream(c.env, p, { parentId: dir.id, parent: dir, name, size: len, mime: c.req.header('Content-Type') || undefined, overwrite: true }, body);
-  return c.body(null, existed ? 204 : 201);
+  const mtime = ocMtime(c.req.header('X-OC-Mtime'));
+  await uploadStream(c.env, p, { parentId: dir.id, parent: dir, name, size: len, mime: c.req.header('Content-Type') || undefined, overwrite: true, mtime }, body);
+  return c.body(null, existed ? 204 : 201, mtime !== null ? { 'X-OC-MTime': 'accepted' } : {});
 });
 
 dav.on('MKCOL', '/*', requireScope('write'), async (c) => {
