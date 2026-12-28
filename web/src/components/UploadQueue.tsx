@@ -1,11 +1,11 @@
 // 上传队列: 文件级并发 (默认 2), 显示哈希/上传进度, 失败可重试 (已传分片不重传)
 // 状态放在模块级 store 里 (useSyncExternalStore), 只有队列面板订阅: 进度事件不会让文件页整表重渲染 (#23)。
 // 进度刷新节流到每秒 4 次; 每个文件传完把服务端返回的节点交给文件页插进列表, 不再重新列目录。
+// 上传, 压缩, 缩略图的实现都按需加载 (lib/transfer.ts 等是薄入口), 不进首屏
 import { Button, Progress } from '../ui';
 import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react';
 import { ApiError, fmtSize, type Node } from '../lib/api';
 import { compressImage, getPrefs } from '../lib/compress';
-import { attachDerived } from '../lib/derive';
 import { type Progress as P, uploadFile, type UploadOpts } from '../lib/transfer';
 
 export interface Item { id: number; file: File; dir: string; p: P; opts?: UploadOpts; error?: string; conflict?: boolean; node?: Node; prepared?: boolean; note?: string }
@@ -80,7 +80,8 @@ function pump() {
       handlers.onUploaded?.(node, cur.dir);
       // 后台生成并挂上缩略图 / 预览图 (#42); 不占上传并发槽, 失败不影响上传结果
       const it = cur;
-      void attachDerived(it.file, node).then((n) => { if (n) { patch(it.id, { node: n }); handlers.onUploaded?.(n, it.dir); } });
+      void import('../lib/derive').then((m) => m.attachDerived(it.file, node))
+        .then((n) => { if (n) { patch(it.id, { node: n }); handlers.onUploaded?.(n, it.dir); } }, () => {});
     }, (e) => {
       const conflict = e instanceof ApiError && e.status === 409;
       patch(cur.id, { p: { phase: 'error', ratio: 0 }, conflict, error: conflict ? '已有同名文件' : (e as Error).message });
