@@ -19,7 +19,7 @@ import type { IconName } from '../icons';
 import { fromClipboard, fromDrop, fromInput } from '../lib/picker';
 import { download } from '../lib/transfer';
 import { invalidateDir, isMissing, patchDir, useDirList } from '../lib/dirCache';
-import { useHoverPrefetch } from '../lib/keys';
+import { useHoverPrefetch, useListKeys } from '../lib/keys';
 import { getPrefs } from '../lib/compress';
 import {
   Button, cn, confirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Input, toast,
@@ -511,9 +511,12 @@ export function Files({ path, go, isAdmin }: { path: string; go: (p: string) => 
   );
   // 网格视图的多选 (列表视图的多选在表格里)
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  useEffect(() => setPicked(new Set()), [path, view, searching]);
+  useEffect(() => setPicked((s) => (s.size ? new Set() : s)), [path, view, searching]);
   const pickedRows = list.filter((n) => picked.has(n.id));
   const clearPicked = () => setPicked(new Set());
+  // 列表键盘 (#50); 网格的多选在这里, 表格的多选在 @hx/ui 里由 keys.ts 按 DOM 读写
+  useListKeys({ root: box, grid: view === 'grid' ? { picked: pickedRows, all: () => setPicked(new Set(list.map((n) => n.id))), clear: clearPicked } : null,
+    path, items: list, act: { open: (n) => void open(n).catch(fail), up: () => go(parentOf(path)), remove: (ns, clear) => void remove(ns.map(full), clear), rename } });
 
   return (
     <Page
@@ -527,7 +530,9 @@ export function Files({ path, go, isAdmin }: { path: string; go: (p: string) => 
           : <><Meta icon="folder">{dirCount}</Meta><Meta icon="fileText">{list.length - dirCount}</Meta><span className="hidden items-center gap-1 sm:inline-flex"><Icon name="upload" className="size-3.5" />可拖入文件 / 文件夹或粘贴上传</span></>}
     >
       <div ref={box} {...hover}
-        className={cn('relative rounded-xl transition-shadow', drag && 'ring-2 ring-brand ring-offset-4 ring-offset-background')}
+        className={cn('relative rounded-xl transition-shadow',
+          // 键盘焦点行描一圈 ring 令牌色; 表格行上 outline 不显示, 画在单元格的内阴影上
+          '[&_tbody_tr:focus-visible>td]:shadow-[inset_0_2px_0_var(--ring),inset_0_-2px_0_var(--ring)] [&_tbody_tr:focus-visible>td:first-child]:shadow-[inset_2px_2px_0_var(--ring),inset_0_-2px_0_var(--ring)] [&_tbody_tr:focus-visible>td:last-child]:shadow-[inset_-2px_2px_0_var(--ring),inset_0_-2px_0_var(--ring)]', drag && 'ring-2 ring-brand ring-offset-4 ring-offset-background')}
         onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDrag(true); } }}
         onDragLeave={() => setDrag(false)}
         onContextMenu={(e) => {
