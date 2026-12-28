@@ -14,7 +14,7 @@ import { HttpError } from '../lib/util';
 /** 表 → 主键列 (游标) 和全部列 (白名单)。顺序就是导入顺序 */
 export const TABLES: Record<string, { key: string[]; cols: string[] }> = {
   nodes: { key: ['id'], cols: ['id', 'parent_id', 'name', 'kind', 'size', 'mime', 'blob_id', 'created_at', 'updated_at', 'deleted_at', 'expires_at', 'thumb_blob', 'preview_blob', 'mtime'] },
-  blobs: { key: ['id'], cols: ['id', 'size', 'sha256', 'chunk_size', 'manifest', 'ref_count', 'created_at', 'owner'] },
+  blobs: { key: ['id'], cols: ['id', 'size', 'sha256', 'chunk_size', 'manifest', 'ref_count', 'created_at', 'owner', 'sha1'] },
   blob_parts: { key: ['blob_id', 'idx'], cols: ['blob_id', 'idx', 'refs'] },
   shares: { key: ['id'], cols: ['id', 'node_id', 'password_hash', 'expires_at', 'created_at', 'token_id', 'fails', 'locked_until', 'disabled', 'remark', 'max_downloads', 'downloads'] },
   tokens: { key: ['id'], cols: ['id', 'name', 'token_hash', 'scopes', 'root_id', 'expires_at', 'created_at', 'token_enc', 'reveal_count', 'revealed_at'] },

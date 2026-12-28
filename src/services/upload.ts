@@ -28,6 +28,8 @@ export interface Ticket {
   e?: number;
   /** 客户端声明的修改时间 (毫秒, #50 WebDAV), 没有时省略 */
   m?: number;
+  /** 客户端声明的 SHA1 (#50 WebDAV OC-Checksum), 没有时省略 */
+  s1?: string;
   id: string; k: number; c: string; x: number;
 }
 
@@ -56,6 +58,8 @@ export interface InitInput {
   expiresAt?: number | null;
   /** 客户端声明的修改时间 (毫秒, #50 WebDAV) */
   mtime?: number | null;
+  /** 客户端声明的 SHA1 (#50 WebDAV OC-Checksum), 只存不校验 */
+  sha1?: string | null;
 }
 
 export type InitResult =
@@ -122,6 +126,7 @@ async function prepareUpload(env: Env, p: Principal, inp: InitInput): Promise<Pr
     id: blobId, k: chunkSize, c: pickChannel(channels, blobId), x: Math.floor(now() / 1000) + 24 * 3600,
     ...(inp.expiresAt ? { e: inp.expiresAt } : {}),
     ...(inp.mtime ? { m: inp.mtime } : {}),
+    ...(inp.sha1 && /^[0-9a-f]{40}$/i.test(inp.sha1) ? { s1: inp.sha1.toLowerCase() } : {}),
   };
   return { done: false, t, chunkCount: chunkCountOf(inp.size, chunkSize) };
 }
@@ -328,16 +333,16 @@ async function writeCommit(env: Env, t: Ticket, texts: string[]): Promise<NodeRo
   const nodeStmt = env.DB.prepare(
     `INSERT INTO nodes (id, parent_id, name, kind, size, mime, blob_id, created_at, updated_at, expires_at, mtime) VALUES (?, ?, ?, 'file', ?, ?, ?, ?, ?, ?, ?)`,
 ).bind(id, t.p, t.n, t.z, t.t, t.id, ts, ts, t.e ?? null, t.m ?? null);
-  const blobSql = 'INSERT INTO blobs (id, size, sha256, chunk_size, manifest, ref_count, created_at, owner) VALUES (?, ?, ?, ?, ?, 1, ?, ?)';
+  const blobSql = 'INSERT INTO blobs (id, size, sha256, chunk_size, manifest, ref_count, created_at, owner, sha1) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)';
   const owner = t.h ? t.u : null;
   try {
-    await env.DB.batch([env.DB.prepare(blobSql).bind(t.id, t.z, t.h, t.k, manifest, ts, owner), ...partStmts, nodeStmt]);
+    await env.DB.batch([env.DB.prepare(blobSql).bind(t.id, t.z, t.h, t.k, manifest, ts, owner, t.s1 ?? null), ...partStmts, nodeStmt]);
   } catch (e) {
     // 同一张凭证提交两次: blob 主键已存在
     if (/blobs\.id/i.test(String(e))) throw new HttpError(409, 'upload already committed');
     // 同一上传者并发上传了同一内容, 撞了哈希唯一索引: 放弃哈希, 照样可用
     if (!t.h || !/UNIQUE/i.test(String(e))) throw e;
-    await env.DB.batch([env.DB.prepare(blobSql).bind(t.id, t.z, null, t.k, manifest, ts, null), ...partStmts, nodeStmt]);
+    await env.DB.batch([env.DB.prepare(blobSql).bind(t.id, t.z, null, t.k, manifest, ts, null, t.s1 ?? null), ...partStmts, nodeStmt]);
   }
   return { id, parent_id: t.p, name: t.n, kind: 'file', size: t.z, mime: t.t, blob_id: t.id, created_at: ts, updated_at: ts, deleted_at: null, expires_at: t.e ?? null, mtime: t.m ?? null };
 }

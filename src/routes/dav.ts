@@ -4,15 +4,15 @@
  * 客户端: rclone (vendor=other), RaiDrive, Windows 资源管理器, macOS Finder, Infuse, OpenList WebDAV 驱动
  */
 import { Hono, type Context } from 'hono';
-import type { AppEnv } from '../env';
+import type { AppEnv, Env } from '../env';
 import { chunkSizeOf, num } from '../env';
 import { requireScope } from '../lib/auth';
 import {
-  childByName, forgetNode, listChildren, mkdir, moveNode, type NodeRow, resolvePath, trashNode,
+  byKindName, childByName, forgetNode, listChildren, mkdir, moveNode, type NodeRow, resolvePath, trashNode,
 } from '../lib/tree';
 import { HttpError, newId, splitPath } from '../lib/util';
 import { serveNode } from '../services/serve';
-import { esc, hrefOf, ocMtime, propXml, proppatchMtime } from './davXml';
+import { EMPTY_SUMS, esc, hrefOf, ocMtime, ocSha1, propXml, proppatchMtime, type Sums } from './davXml';
 import { usedBytes } from '../services/stats';
 import { uploadStream } from '../services/upload';
 import { copyTree } from './api';
@@ -51,7 +51,7 @@ function destPath(c: C): string {
 }
 
 dav.options('/*', (c) =>
-  c.body(null, 200, { DAV: '1, 2', Allow: 'OPTIONS, PROPFIND, PROPPATCH, GET, HEAD, PUT, MKCOL, DELETE, MOVE, COPY, LOCK, UNLOCK', 'MS-Author-Via': 'DAV' }),
+  c.body(null, 200, { DAV: '1, 2', Allow: 'OPTIONS, PROPFIND, PROPPATCH, PATCH, GET, HEAD, PUT, MKCOL, DELETE, MOVE, COPY, LOCK, UNLOCK', 'MS-Author-Via': 'DAV' }),
 );
 
 dav.on('PROPFIND', '/*', requireScope('read'), async (c) => {
@@ -65,9 +65,12 @@ dav.on('PROPFIND', '/*', requireScope('read'), async (c) => {
       'Content-Type': 'application/xml; charset=utf-8',
     });
   }
-  const parts = [propXml(node, hrefOf(PREFIX, path, node.kind === 'dir'))];
   // RFC 4331 配额属性不属于 allprop, 只有请求体里点名要了才算 (rclone about, Finder, Windows 资源管理器会要)
   const body = c.req.header('Content-Length') === '0' ? '' : await c.req.text().catch(() => '');
+  // 校验和: allprop (空请求体) 或点名要 oc:checksums (rclone vendor=nextcloud / owncloud) 时才 JOIN blobs, Finder 等不付这份行读
+  const wantSums = !body.trim() || /checksums/i.test(body);
+  const selfSums = wantSums && node.kind === 'file' && node.blob_id ? await blobSums(c.env, node.blob_id) : undefined;
+  const parts = [propXml(node, hrefOf(PREFIX, path, node.kind === 'dir'), selfSums)];
   if (node.kind === 'dir' && /quota-(used|available)-bytes/.test(body)) {
     const used = await usedBytes(c.env, c.get('principal').rootId);
     const total = num(c.env.DAV_QUOTA_GB, 0) * 1024 ** 3 || DAV_UNLIMITED;
@@ -75,11 +78,37 @@ dav.on('PROPFIND', '/*', requireScope('read'), async (c) => {
   }
   if (node.kind === 'dir' && depth !== '0') {
     const base = path.endsWith('/') ? path : path + '/';
-    for (const ch of await listChildren(c.env, node.id)) parts.push(propXml(ch, hrefOf(PREFIX, base + ch.name, ch.kind === 'dir')));
+    if (wantSums) {
+      for (const ch of await listChildrenSums(c.env, node.id)) parts.push(propXml(ch, hrefOf(PREFIX, base + ch.name, ch.kind === 'dir'), { sha256: ch.b_sha256, sha1: ch.b_sha1 }));
+    } else {
+      for (const ch of await listChildren(c.env, node.id)) parts.push(propXml(ch, hrefOf(PREFIX, base + ch.name, ch.kind === 'dir')));
+    }
   }
-  return c.body(`<?xml version="1.0" encoding="utf-8"?>\n<D:multistatus xmlns:D="DAV:">${parts.join('')}</D:multistatus>`, 207, {
+  return c.body(`<?xml version="1.0" encoding="utf-8"?>\n<D:multistatus xmlns:D="DAV:" xmlns:oc="http://owncloud.org/ns">${parts.join('')}</D:multistatus>`, 207, {
     'Content-Type': 'application/xml; charset=utf-8',
   });
+});
+
+/** 一个 blob 的校验和: 主键读 1 行 */
+async function blobSums(env: Env, blobId: string): Promise<Sums> {
+  return (await env.DB.prepare('SELECT sha256, sha1 FROM blobs WHERE id = ?').bind(blobId).first<Sums>()) ?? {};
+}
+
+/** 列目录并带上校验和: 一条 LEFT JOIN, 行读 = 子项数 (索引) + 文件数 (blobs 主键), 不超过 2 倍子项数 */
+async function listChildrenSums(env: Env, parentId: string) {
+  const r = await env.DB.prepare(
+    'SELECT n.*, b.sha256 AS b_sha256, b.sha1 AS b_sha1 FROM nodes n LEFT JOIN blobs b ON b.id = n.blob_id WHERE n.parent_id = ? AND n.deleted_at IS NULL',
+  ).bind(parentId).all<NodeRow & { b_sha256: string | null; b_sha1: string | null }>();
+  return r.results.sort(byKindName);
+}
+
+/** nextcloud 扩展: rclone 上传后若 PROPFIND 没拿到哈希会发 PATCH + X-Recalculate-Hash; 服务端不重算, 有存就回存的 */
+dav.patch('/*', requireScope('write'), async (c) => {
+  const node = await nodeAt(c, rel(c));
+  if (!node) return c.body(null, 404);
+  if (node.kind !== 'file' || !c.req.header('X-Recalculate-Hash')) return c.body(null, 405);
+  const s = node.blob_id === 'empty' ? EMPTY_SUMS : await blobSums(c.env, node.blob_id!);
+  return c.body(null, 204, s.sha1 ? { 'OC-Checksum': `SHA1:${s.sha1}` } : {});
 });
 
 dav.on('PROPPATCH', '/*', requireScope('write'), async (c) => {
@@ -135,7 +164,7 @@ dav.put('/*', requireScope('write'), async (c) => {
   }
   const existed = !!(await childByName(c.env, dir.id, name));
   const mtime = ocMtime(c.req.header('X-OC-Mtime'));
-  await uploadStream(c.env, p, { parentId: dir.id, parent: dir, name, size: len, mime: c.req.header('Content-Type') || undefined, overwrite: true, mtime }, body);
+  await uploadStream(c.env, p, { parentId: dir.id, parent: dir, name, size: len, mime: c.req.header('Content-Type') || undefined, overwrite: true, mtime, sha1: ocSha1(c.req.header('OC-Checksum')) }, body);
   return c.body(null, existed ? 204 : 201, mtime !== null ? { 'X-OC-MTime': 'accepted' } : {});
 });
 
