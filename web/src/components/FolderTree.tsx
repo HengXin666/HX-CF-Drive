@@ -2,7 +2,8 @@
 // HX-UI 还没有 Tree / TreeSelect (已提 issue), 先在这里自己写。
 import { ChevronRight, Folder, FolderOpen, House } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
-import { fs, joinPath } from '../lib/api';
+import { joinPath, type Node } from '../lib/api';
+import { fetchDir, isFresh, peekDir } from '../lib/dirCache';
 import { cn } from '../ui';
 import { ContextMenu, useContextMenu } from './ContextMenu';
 
@@ -25,15 +26,18 @@ export function FolderTree({ value, onChange, disabled, menu }: {
     return s;
   });
 
+  // 和文件页共用目录缓存 (#50): 进过的目录直接展开, 再后台刷新
   const load = useCallback(async (p: string) => {
-    setKids((k) => ({ ...k, [p]: 'loading' }));
+    const dirsOf = (children: Node[]) => children.filter((c) => c.kind === 'dir').map((c) => ({ name: c.name, path: joinPath(p, c.name) }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'zh'));
+    const hit = peekDir(p);
+    setKids((k) => ({ ...k, [p]: hit ? dirsOf(hit.children) : 'loading' }));
+    if (isFresh(hit)) return;
     try {
-      const r = await fs.list(p);
-      const dirs = r.children.filter((c) => c.kind === 'dir').map((c) => ({ name: c.name, path: joinPath(p, c.name) }));
-      dirs.sort((a, b) => a.name.localeCompare(b.name, 'zh'));
-      setKids((k) => ({ ...k, [p]: dirs }));
+      const r = await fetchDir(p);
+      setKids((k) => ({ ...k, [p]: dirsOf(r.children) }));
     } catch (e) {
-      setKids((k) => ({ ...k, [p]: (e as Error).message }));
+      if (!hit) setKids((k) => ({ ...k, [p]: (e as Error).message }));
     }
   }, []);
 

@@ -26,8 +26,9 @@ export function Grid({ rows, img, selected, onToggle, onOpen, onContextMenu, loa
         const icon = <Icon as={fi.icon} className={cn('size-10', fi.tone)} />;
         const on = selected.has(n.id);
         return (
-          <li key={n.id} data-rk={n.id}
-            className={cn('group relative flex cursor-pointer flex-col overflow-hidden rounded-xl border bg-card transition-colors hover:border-ring/60 hover:bg-accent/40', on && 'border-brand ring-1 ring-brand')}
+          // tabIndex: 键盘方向键在卡片间移动焦点 (#50, 逻辑在 lib/keys.ts)
+          <li key={n.id} data-rk={n.id} tabIndex={0}
+            className={cn('group relative flex cursor-pointer flex-col overflow-hidden rounded-xl border bg-card transition-colors outline-none hover:border-ring/60 hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring', on && 'border-brand ring-1 ring-brand')}
             onClick={(e) => { if (e.ctrlKey || e.metaKey || selected.size) onToggle(n); else onOpen(n); }}
             onContextMenu={(e) => onContextMenu(n, e)}
           >
