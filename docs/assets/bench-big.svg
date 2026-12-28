@@ -1,9 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="600" viewBox="0 0 960 600" role="img" aria-label="大文件并发上传与并行下载">
 <title>大文件并发上传与并行下载</title>
-<style>text{font-family:-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;} .m{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Noto Sans Mono CJK SC', monospace;}</style>
+<style>text{font-family:-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;} .m{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Noto Sans Mono CJK SC', monospace;}path[stroke-dasharray]{animation:flow 1.4s linear infinite}@keyframes flow{from{stroke-dashoffset:18}}.sweep{animation:sweep 10s ease-in-out 1s infinite}@keyframes sweep{40%,100%{transform:translateX(2400px) skewX(-16deg)}}@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>
 <defs><marker id="aadbac7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#adbac7"/></marker><marker id="af38020" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#f38020"/></marker><marker id="a2aabee" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2aabee"/></marker><marker id="a7c8cff" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7c8cff"/></marker><marker id="a57ab5a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#57ab5a"/></marker><marker id="a768390" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#768390"/></marker>
 <linearGradient id="gOr" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#f38020"/><stop offset="1" stop-color="#f6a04d"/></linearGradient>
 <linearGradient id="gBl" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#2aabee"/><stop offset="1" stop-color="#7c8cff"/></linearGradient>
+<clipPath id="card"><rect width="960" height="600" rx="16"/></clipPath>
 </defs>
 <rect width="960" height="600" rx="16" fill="#22272e"/>
 <text x="40" y="50" font-size="24" fill="#e6edf3" text-anchor="start" font-weight="600">大文件 100 MiB: 并发越多越快, 每个请求的 CPU 不变</text>
@@ -52,4 +53,5 @@
 <text x="40" y="496" font-size="12.5" fill="#adbac7" text-anchor="start">同一台机器的网络基线: 直连 CF 测速上传 355 Mbit/s, 下载 611 Mbit/s, telegram.org 下载 61 Mbit/s。</text>
 <text x="40" y="520" font-size="12.5" fill="#adbac7" text-anchor="start">一次性上传 95 MB (一个请求里服务端切成 5 片): 154.1 Mbit/s, CPU 112 ms; 大文件请用分片上传 (每请求 CPU 1~5 ms)。</text>
 <text x="40" y="544" font-size="12" fill="#768390" text-anchor="start">CPU 来自 CF GraphQL, 按阶段所在分钟取各分钟 p99 的最大值。Free 计划每请求 10 ms, 超过的标橙。</text>
+<g clip-path="url(#card)"><rect class="sweep" x="-240" y="-40" width="140" height="680" fill="#fff" fill-opacity=".04" transform="skewX(-16)"/></g>
 </svg>

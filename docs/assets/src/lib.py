@@ -51,19 +51,29 @@ def C(cx, cy, r, fill, stroke=None, sw=1, op=None):
 def badge(x, y, n, color):
     return C(x, y, 13, color) + T(x, y + 5, str(n), 14, BG, 'middle', True)
 
+# Loops only: a light sweep and dashed arrows that flow; with reduced motion the card is the static frame
+MOTION = (
+    "path[stroke-dasharray]{animation:flow 1.4s linear infinite}@keyframes flow{from{stroke-dashoffset:18}}"
+    ".sweep{animation:sweep 10s ease-in-out 1s infinite}@keyframes sweep{40%,100%{transform:translateX(2400px) skewX(-16deg)}}"
+    "@media (prefers-reduced-motion:reduce){*{animation:none!important}}"
+)
+
+
 def svg(w, h, body, title):
     marks = ''.join(
         f'<marker id="a{c.strip("#")}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="{c}"/></marker>'
         for c in (SUB, OR, BL, PU, GR, MUTED))
     return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" aria-label="{html.escape(title)}">
 <title>{html.escape(title)}</title>
-<style>text{{font-family:{FONT};}} .m{{font-family:{MONO};}}</style>
+<style>text{{font-family:{FONT};}} .m{{font-family:{MONO};}}{MOTION}</style>
 <defs>{marks}
 <linearGradient id="gOr" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="{OR}"/><stop offset="1" stop-color="#f6a04d"/></linearGradient>
 <linearGradient id="gBl" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="{BL}"/><stop offset="1" stop-color="{PU}"/></linearGradient>
+<clipPath id="card"><rect width="{w}" height="{h}" rx="16"/></clipPath>
 </defs>
 <rect width="{w}" height="{h}" rx="16" fill="{BG}"/>
 {body}
+<g clip-path="url(#card)"><rect class="sweep" x="-240" y="-40" width="140" height="{h + 80}" fill="#fff" fill-opacity=".04" transform="skewX(-16)"/></g>
 </svg>
 '''
 
