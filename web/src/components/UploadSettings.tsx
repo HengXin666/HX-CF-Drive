@@ -1,4 +1,4 @@
-// 上传设置 (#22): 浏览器端图片压缩 / 转 WebP 的开关, 质量, 最长边
+// 上传设置 (#22): 浏览器端图片压缩 / 转 WebP 的开关, 质量, 最长边; 缩略图与预览图 (#42)
 import { useEffect, useState } from 'react';
 import { type CompressPrefs, getPrefs, setPrefs } from '../lib/compress';
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Field, Input, Slider, Switch, toast, ToggleGroup, ToggleGroupItem } from '../ui';
@@ -23,6 +23,13 @@ export function UploadSettings({ open, onClose }: { open: boolean; onClose: () =
           </Field>
           <Field label={`质量 ${Math.round(p.quality * 100)}`} disabled={!p.on}>
             <Slider disabled={!p.on} min={40} max={100} step={1} value={[Math.round(p.quality * 100)]} onValueChange={(v) => set({ quality: v[0] / 100 })} />
+          </Field>
+          <Field label="生成缩略图" description="上传后在浏览器里给图片和视频生成小图, 列表和网格优先显示; 关闭后列表与预览和以前一样" orientation="horizontal">
+            <Switch checked={p.thumbs} onCheckedChange={(v) => set({ thumbs: v })} />
+          </Field>
+          <Field label="大于多少 MB 的图片生成预览图" description="长边 2560 的 WebP, 打开大图时先显示它, 点「原图」再加载原文件; 0 为不生成" disabled={!p.thumbs}>
+            <Input type="number" min={0} step={1} disabled={!p.thumbs} value={p.previewMB} placeholder="8"
+              onChange={(e) => set({ previewMB: Math.max(0, Number(e.target.value) || 0) })} />
           </Field>
           <Field label="上传后自动删除" description="对所有上传的文件生效 (不只是图片); 到期后访问返回 410, 定时维护移进回收站">
             <ToggleGroup type="single" variant="outline" size="sm" value={String(p.ttl)} aria-label="上传后自动删除" onValueChange={(v) => v && set({ ttl: Number(v) })}>

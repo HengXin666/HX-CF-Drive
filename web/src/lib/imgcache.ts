@@ -3,6 +3,7 @@
 // 取图走 GET /api/v1/files/:id/content (带 Bearer), 不签直链, 每张图只花 1 个 Workers 请求, 命中缓存 0 个。
 import { useEffect, useState } from 'react';
 import { auth, type Node } from './api';
+import { getPrefs } from './compress';
 
 const PREF = 'hxd_imgprev';
 const INDEX = 'hxd_imgcache';
@@ -28,11 +29,17 @@ export function usePrefs(): [ImgPrefs, (p: ImgPrefs) => void] {
   return [p, prefs.set];
 }
 
-/** 内容变了 (覆盖上传) 大小或时间会变, key 跟着变 */
-const keyOf = (n: Node) => `${n.id}:${n.size}:${n.updatedAt}`;
+/** 取哪个版本: 原图, 缩略图 (#42), 预览图 (#42) */
+export type Variant = 'thumb' | 'preview';
+/** 内容变了 (覆盖上传) 大小或时间会变, key 跟着变; 缩略图 / 预览图另占一个 key */
+const keyOf = (n: Node, v?: Variant) => `${n.id}:${n.size}:${n.updatedAt}${v ? `:${v}` : ''}`;
 export const isImage = (n: Node) => n.kind === 'file' && !!n.mime?.startsWith('image/');
-/** 列表里该不该自动加载 */
+/** 用不用缩略图 / 预览图: 节点有, 且上传设置里的 "生成缩略图" 开着 (关掉就和 #42 之前完全一样) */
+export const hasVariant = (n: Node, v: Variant) => !!n[v] && getPrefs().thumbs;
+/** 列表里该不该自动加载原图 (#20) */
 export const wantsPreview = (n: Node, p: ImgPrefs) => p.on && isImage(n) && n.size > 0 && n.size <= p.maxMB * 1024 * 1024;
+/** 列表单元格显示什么: 有缩略图就用缩略图 (视频也是), 否则按 #20 的开关和大小上限决定是否加载原图 */
+export const cellImage = (n: Node, p: ImgPrefs): 'thumb' | 'full' | null => (hasVariant(n, 'thumb') ? 'thumb' : wantsPreview(n, p) ? 'full' : null);
 
 // ---------- 内存层 ----------
 const mem = new Map<string, { url: string; size: number }>(); // Map 保持插入顺序, 头部最旧
@@ -123,11 +130,11 @@ const slot = () => new Promise<void>((res) => { if (running < PARALLEL) { runnin
 const release = () => { running--; queue.shift()?.(); };
 
 /** 已在内存里就同步返回, 不发请求 */
-export const peek = (n: Node) => memGet(keyOf(n));
+export const peek = (n: Node, v?: Variant) => memGet(keyOf(n, v));
 
-/** 取原图的 object URL: 内存 -> 磁盘 -> 网络 (1 个 Workers 请求) */
-export function load(n: Node): Promise<string> {
-  const k = keyOf(n);
+/** 取原图 (或缩略图 / 预览图) 的 object URL: 内存 -> 磁盘 -> 网络 (1 个 Workers 请求) */
+export function load(n: Node, v?: Variant): Promise<string> {
+  const k = keyOf(n, v);
   const hit = memGet(k);
   if (hit) return Promise.resolve(hit);
   const p = inflight.get(k) ?? (async () => {
@@ -137,8 +144,9 @@ export function load(n: Node): Promise<string> {
       await slot();
       try {
         // 带上内容版本: 服务端回 immutable, 浏览器 HTTP 缓存也能命中 (Cache Storage 不可用的非安全上下文也受益)
-        const v = n.version ? `?v=${encodeURIComponent(n.version)}` : '';
-        const r = await fetch(`/api/v1/files/${encodeURIComponent(n.id)}/content${v}`, { headers: { Authorization: `Bearer ${auth.get()}` } });
+        // 缩略图 / 预览图: ?v=thumb / ?v=preview, 服务端回 7 天缓存
+        const q = v ? `?v=${v}` : n.version ? `?v=${encodeURIComponent(n.version)}` : '';
+        const r = await fetch(`/api/v1/files/${encodeURIComponent(n.id)}/content${q}`, { headers: { Authorization: `Bearer ${auth.get()}` } });
         if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${r.status}`);
         const b = await r.blob();
         void diskPut(k, b).catch(() => {});

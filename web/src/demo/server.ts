@@ -2,7 +2,8 @@
 import { CATEGORIES, categoryOf } from '../../../src/lib/category';
 import { handleMcp } from '../../../src/lib/mcpcore';
 import { type DShare, delData, getData, newId, now, putData, save, sha256Hex, state } from './db';
-import { BASE, fileLink, json, serveNode, servePublicFile, serveShare, shareLink } from './serve';
+import { attachBlob, storeBlob } from './derived';
+import { BASE, fileLink, json, serveNode, servePublicFile, serveShare, serveVariant, shareLink, variantOf } from './serve';
 import {
   children, claimName, copy, getNode, HttpError, insert, maintenance, mkdirp, move, pathOf, publicNode, purge, resolvePath, restore, ROOT, trash, trashList,
 } from './tree';
@@ -151,7 +152,26 @@ on('POST', '/fs/links', 'read', async (c) => {
 on('(GET|HEAD)', '/files/([^/]+)/content', 'read', (c, m) => {
   const n = getNode(decodeURIComponent(m[1]));
   if (!n) throw new HttpError(404, 'not found');
+  const v = variantOf(c.url.searchParams.get('v'));
+  if (v) return serveVariant(n, v, c.req, c.url.searchParams.get('download') === '1');
   return serveNode(n, c.req, c.url.searchParams.get('download') === '1');
+});
+
+// 挂缩略图 / 预览图 (#42), 同 POST /files/:id/derived: image/webp 或 image/jpeg, ≤ 2 MiB, 替换时旧的减引用
+on('POST', '/files/([^/]+)/derived', 'write', async ({ req, url }, m) => {
+  const v = variantOf(url.searchParams.get('v'));
+  if (!v) throw new HttpError(400, 'v must be thumb or preview');
+  const n = getNode(decodeURIComponent(m[1]));
+  if (!n) throw new HttpError(404, 'not found');
+  if (n.kind !== 'file') throw new HttpError(400, 'not a file');
+  const mime = (req.headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase();
+  if (mime !== 'image/webp' && mime !== 'image/jpeg') throw new HttpError(415, 'derived image must be image/webp or image/jpeg');
+  const data = await req.blob();
+  if (data.size > 2 * 1024 * 1024) throw new HttpError(413, 'derived image is limited to 2097152 bytes');
+  if (!data.size) throw new HttpError(400, 'empty body');
+  attachBlob(n, v, await storeBlob(data, mime));
+  await save();
+  return json(200, { node: publicNode(n) });
 });
 
 // ---------------- 上传 ----------------
