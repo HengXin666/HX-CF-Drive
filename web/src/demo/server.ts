@@ -135,6 +135,14 @@ on('GET', '/fs/search', 'read', ({ url }) => {
   return json(200, { items });
 });
 
+// 单个签直链, 同 /fs/link (#22 改批量时误删, 预览视频 / 文本都要用)
+on('POST', '/fs/link', 'read', async (c) => {
+  const b = await c.body();
+  const n = locate(b.id, b.path);
+  if (n.kind !== 'file') throw new HttpError(400, 'not a file');
+  return json(200, { url: fileLink(n, Number(b.expiresIn) || 0) });
+});
+
 on('POST', '/fs/links', 'read', async (c) => {
   const b = await c.body();
   const ids = [...new Set((Array.isArray(b.ids) ? b.ids : []).map(String))];

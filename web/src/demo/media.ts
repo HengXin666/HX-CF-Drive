@@ -18,7 +18,7 @@ export function useDemoSrc(url: string | undefined): string | undefined {
       if (dead) return;
       u = URL.createObjectURL(b);
       setSrc(u);
-    }, () => setSrc(undefined));
+    }, () => { if (!dead) setSrc(url); }); // 取不到 (如占位文件) 就交回原地址, 让媒体元素自己报错
     return () => {
       dead = true;
       if (u) URL.revokeObjectURL(u);
