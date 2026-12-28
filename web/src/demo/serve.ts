@@ -4,6 +4,12 @@ import { children, getNode, HttpError, publicNode, resolvePath } from './tree';
 
 export const BASE = import.meta.env.BASE_URL;
 
+/** 当前地址是否是直链或分享页 */
+export function publicKind(): 'f' | 's' | null {
+  const p = location.pathname.startsWith(BASE) ? location.pathname.slice(BASE.length) : '';
+  return /^f\//.test(p) ? 'f' : /^s\//.test(p) ? 's' : null;
+}
+
 export function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', ...headers } });
 }

@@ -1,7 +1,6 @@
 // 预置示例数据: 几层目录, 代码生成的图片 (SVG + Canvas), 文本, 提示音, 大文件占位, 回收站, 分享, 后台
 import { type DNode, type Meta, now, putData, save, sha256Hex, state } from './db';
 import { insert, mkdirp, resolvePath, ROOT, trash } from './tree';
-import { makeDerived } from '../lib/derive';
 import { attachBlob, storeBlob } from './derived';
 import { makeClip } from './clip';
 
@@ -249,6 +248,8 @@ export async function seed(): Promise<void> {
   await file('/音频', '提示音.wav', wav(), 'audio/wav', 6);
   // 带缩略图 / 预览图的大图和视频 (#42), 派生件用网页端同一套代码生成; 生成失败不影响其余种子数据
   try {
+    // 只在第一次准备演示数据时用到, 按需加载, 不拖慢之后每次打开
+    const { makeDerived } = await import('../lib/derive');
     const photo = await canvasPng(bigPhoto, 2400, 1600);
     const big = await file('/图片', '大图-晚霞.png', photo, 'image/png', 1);
     const pd = await makeDerived(photo, 1);

@@ -2,7 +2,8 @@
 // 图片: 都生成长边 320 的缩略图, 大于阈值的再生成长边 2560 的预览图; 视频: seek 到 10% 截一帧做缩略图。
 // 动图, SVG, 浏览器解码不了的格式 (如 HEVC) 跳过; 任何失败只 console.warn, 不影响上传结果
 import { auth, type Node } from './api';
-import { getPrefs, isAnimated } from './compress';
+import { getPrefs } from './compress';
+import { isAnimated } from './compressImpl';
 
 export const THUMB_EDGE = 320;
 export const PREVIEW_EDGE = 2560;
