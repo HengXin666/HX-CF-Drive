@@ -21,9 +21,9 @@ export { Slider } from '@hx/ui/ui/slider';
 export { Switch } from '@hx/ui/ui/switch';
 export { Textarea } from '@hx/ui/ui/textarea';
 export { ToggleGroup, ToggleGroupItem } from '@hx/ui/ui/toggle-group';
-export { Toaster } from '@hx/ui/ui/sonner';
 export { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@hx/ui/ui/tooltip';
-export { toast } from 'sonner';
+// 轻提示按需加载, 用法同 sonner (见 toast.tsx)
+export { preloadToast, toast, Toaster } from './toast';
 export { cn } from '@hx/ui/utils';
 
 /** 库里的 Button 加一个 loading: 转圈并禁用 */
