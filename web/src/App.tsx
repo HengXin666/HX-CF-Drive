@@ -7,7 +7,6 @@ import { admin, ApiError, auth, fmtSize, me, type Stats } from './lib/api';
 import { clearImages } from './lib/imgcache';
 import { BUILD, hasUnseen, watchDeploys } from './lib/version';
 import { Files } from './pages/Files';
-import { Login } from './pages/Login';
 
 // 路由级代码分割 (#23): 只用文件页的人不用下载后台, 接口文档, 分享和回收站
 const Admin = lazy(() => import('./pages/Admin').then((m) => ({ default: m.Admin })));
@@ -15,6 +14,8 @@ const ApiDocs = lazy(() => import('./pages/ApiDocs').then((m) => ({ default: m.A
 const Shares = lazy(() => import('./pages/Shares').then((m) => ({ default: m.Shares })));
 const Trash = lazy(() => import('./pages/Trash').then((m) => ({ default: m.Trash })));
 const Stars = lazy(() => import('./pages/Stars').then((m) => ({ default: m.Stars })));
+// 已登录的人用不到登录页, 也按需加载
+const Login = lazy(() => import('./pages/Login').then((m) => ({ default: m.Login })));
 const Changelog = lazy(() => import('./pages/Changelog').then((m) => ({ default: m.Changelog })));
 /** 鼠标移到侧栏菜单上时预取对应页面, 点下去基本不用等 */
 const PREFETCH: Record<string, () => Promise<unknown>> = {
@@ -74,7 +75,7 @@ export function App() {
 
   const go = useCallback((p: string) => nav('/files' + (p.startsWith('/') ? p : '/' + p)), [nav]);
 
-  if (!authed) return (<><Login onLogin={() => setAuthed(true)} /><Toaster position="bottom-right" /></>);
+  if (!authed) return (<><Suspense fallback={null}><Login onLogin={() => setAuthed(true)} /></Suspense><Toaster position="bottom-right" /></>);
 
   const page = hash.split('/')[1] || 'files';
   const filePath = decodeURIComponent(hash.replace(/^\/files/, '')) || '/';

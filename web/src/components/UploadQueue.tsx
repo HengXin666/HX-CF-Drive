@@ -1,9 +1,8 @@
 // 上传队列: 文件级并发 (默认 2), 显示哈希/上传进度, 失败可重试 (已传分片不重传)
 // 状态放在模块级 store 里 (useSyncExternalStore), 只有队列面板订阅: 进度事件不会让文件页整表重渲染 (#23)。
 // 进度刷新节流到每秒 4 次; 每个文件传完把服务端返回的节点交给文件页插进列表, 不再重新列目录。
-// 上传, 压缩, 缩略图的实现都按需加载 (lib/transfer.ts 等是薄入口), 不进首屏
-import { Button, Progress } from '../ui';
-import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react';
+// 上传, 压缩, 缩略图的实现和队列面板 (UploadPanel.tsx) 都按需加载, 不进首屏
+import { lazy, Suspense, useSyncExternalStore } from 'react';
 import { ApiError, fmtSize, type Node } from '../lib/api';
 import { compressImage, getPrefs } from '../lib/compress';
 import { type Progress as P, uploadFile, type UploadOpts } from '../lib/transfer';
@@ -27,11 +26,6 @@ async function prepare(it: Item): Promise<Item> {
   patch(it.id, { file, prepared: true, note, opts });
   return next;
 }
-
-const LinkDialog = lazy(() => import('./LinkDialog').then((m) => ({ default: m.LinkDialog })));
-
-// 同名时 "保留两者": a.png -> a (1).png
-const copyName = (n: string) => n.replace(/(\.[^.]*)?$/, (ext) => ` (${Date.now() % 1000})${ext}`);
 
 /** 同时上传几个文件。可在控制台 localStorage.hxd_upload_parallel = 1~4 调整; 太大会更快撞上 TG 限流 (429 会按 Retry-After 退避) */
 const parallel = () => Math.min(4, Math.max(1, Number(localStorage.getItem('hxd_upload_parallel')) || 2));
@@ -123,63 +117,15 @@ export const uploads = {
   },
 };
 
-const subscribe = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
-const snapshot = () => items;
+export const subscribe = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
+export const snapshot = () => items;
 
-const PHASE: Record<P['phase'], string> = { queued: '等待中', hash: '计算哈希', upload: '上传中', done: '完成', error: '失败' };
+const Panel = lazy(() => import('./UploadPanel').then((m) => ({ default: m.UploadPanel })));
+export const preloadUploadPanel = () => void import('./UploadPanel').catch(() => {});
 
+/** 队列面板: 有上传任务时才加载并挂上 */
 export function UploadQueue() {
   const list = useSyncExternalStore(subscribe, snapshot);
-  const [open, setOpen] = useState(true);
-  const [linking, setLinking] = useState<Node[] | null>(null);
-  const done = list.flatMap((x) => (x.p.phase === 'done' && x.node ? [x.node] : []));
-  useEffect(() => { if (list.some((x) => x.p.phase !== 'done')) setOpen(true); }, [list]);
   if (!list.length) return null;
-  return (
-    <div className="fixed inset-x-2 bottom-2 z-40 sm:inset-x-auto sm:right-4 sm:bottom-4 sm:w-96 rounded-xl border bg-popover p-3 text-popover-foreground shadow-float">
-      <div className="mb-2 flex items-center justify-between text-sm font-medium">
-        <span>上传 ({list.filter((x) => x.p.phase === 'done').length}/{list.length})</span>
-        <div className="flex gap-1">
-          {done.length > 0 && <Button size="xs" variant="ghost" onClick={() => setLinking(done)}>复制链接</Button>}
-          <Button size="xs" variant="ghost" onClick={uploads.clearDone}>清除已完成</Button>
-          <Button size="xs" variant="ghost" onClick={() => setOpen(!open)}>{open ? '收起' : '展开'}</Button>
-        </div>
-      </div>
-      {open && (
-        <ul className="flex max-h-72 flex-col gap-2 overflow-auto">
-          {list.map((it) => (
-            <li key={it.id} className="text-xs">
-              <div className="flex justify-between gap-2">
-                <span className="truncate">{it.opts?.name ?? it.file.name}</span>
-                <span className="shrink-0 font-mono text-muted-foreground">
-                  {it.note ?? fmtSize(it.file.size)} · {it.p.note ?? PHASE[it.p.phase]}
-                </span>
-              </div>
-              {it.p.phase !== 'done' && (
-                // ≤256 MiB 的 crypto.subtle 哈希没有中间进度 (算完才回调一次): 用不确定进度条, 不要一直停在 0%
-                <Progress className="mt-1.5" size="sm" tone={it.error ? 'destructive' : 'default'}
-                  value={it.p.phase === 'hash' && it.p.ratio === 0 ? null : it.p.ratio * 100} />
-              )}
-              {it.error && (
-                <div className="mt-1 flex items-center justify-between gap-2 text-destructive">
-                  <span className="truncate">{it.error}</span>
-                  <div className="flex shrink-0 gap-1">
-                    {it.conflict ? (
-                      <>
-                        <Button size="xs" variant="outline" onClick={() => uploads.retry(it, { overwrite: true })}>覆盖</Button>
-                        <Button size="xs" variant="outline" onClick={() => uploads.retry(it, { name: copyName(it.file.name) })}>保留两者</Button>
-                      </>
-                    ) : (
-                      <Button size="xs" variant="outline" onClick={() => uploads.retry(it)}>重试</Button>
-                    )}
-                  </div>
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      {linking && <Suspense fallback={null}><LinkDialog nodes={linking} onClose={() => setLinking(null)} /></Suspense>}
-    </div>
-  );
+  return <Suspense fallback={null}><Panel /></Suspense>;
 }
