@@ -162,7 +162,31 @@ D1 读行几乎全部来自搜索的最坏情况。不搜索或搜索大多命�
 
 列表里 320px 缩略图约几十 KB, 比按原图加载 (#20, 几 MB 到几十 MB) 少几十倍下载流量; 每张缩略图仍是 1 个 Workers 请求, 与原图相同。
 
-## 9. 本地验证情况
+## 9. #50 WebDAV 写入与分块上传的额度
+
+本地 `wrangler dev` + `D1_METER=1` 实测, 脚本 `scripts/e2e-dav.mjs` (结尾打印下表的原始数据), 前后对比见 [bench/webdav-50.md](bench/webdav-50.md)。所有写路径的请求体都原生直通 TG (单片 FixedLengthStream), Worker CPU 不随文件大小涨。
+
+| 操作 | D1 查询 | 行读 | 行写 | TG 调用 | 说明 |
+| --- | --- | --- | --- | --- | --- |
+| PUT (带 `X-OC-Mtime` / `OC-Checksum`) | 同原来 | 同原来 | 同原来 | 1 / 片 | mtime 是 nodes 的一列, sha1 是 blobs 的一列, 都在原来那一行里写, 不多写行 |
+| PUT 不带 Content-Length (Finder) | 同上 | 同上 | 同上 | 1 | `arrayBuffer()` 原生一次读入, 只收一片 (19 MiB) 以内, 更大的 413; 带 `X-Expected-Entity-Length` 且已超时不读请求体 |
+| PROPPATCH 修改时间 | 2 | ≈ 路径深度 + 1 | 1 | 0 | 按路径解析 1 条 + `UPDATE nodes SET mtime` 1 行; 不含时间的 PROPPATCH 只有解析那 1 条 |
+| PROPFIND `Depth: infinity` | 0 | 0 | 0 | 0 | 回 403 (RFC 4918 `propfind-finite-depth`), 以前按 Depth 1 处理 |
+| PROPFIND Depth 1 带 `oc:checksums` (5 个子项, 实测) | 2 | 16 | 0 | 0 | 列目录换成一条 `nodes LEFT JOIN blobs`: 行读 = 子项数 (索引) + 文件数 (blobs 主键), ≤ 2 × 子项数; 同一目录不要 checksums 时 11 行 |
+| PROPFIND Depth 1 不要 checksums (Finder / Windows) | 2 | 同原来 | 0 | 0 | 请求体点名了属性但没有 `checksums` 时不 JOIN; 空请求体 (allprop) 和 rclone vendor=nextcloud 会 JOIN |
+| PROPFIND Depth 0 单个文件带 `oc:checksums` | 2 | 原来 + 1 | 0 | 0 | 多 1 条按主键读 blob 1 行 |
+| PATCH `X-Recalculate-Hash` | 2 | ≈ 路径深度 + 1 | 0 | 0 | rclone 上传后拿不到哈希时才发; 服务端不重算, 回存的 SHA1 |
+| 分块 MKCOL | 0 | 0 | 0 | 0 | 不建会话行 (会话就是 `upload_parts` 里这个 id 的行) |
+| 分块 PUT (每块) | 1 | 0 | 1 | 1 | `upload_parts` 是 WITHOUT ROWID 表, 1 块 = 主键 1 行写, 没有别的索引; 重传同一块是覆盖 |
+| 分块 MOVE `.file` (3 块, 新文件, 实测) | 7 | 12 | 8 | 0 | 读回执 n 行 + 解析目标路径 + 同名检查 + blob / node 写入 (同普通 commit) + 删回执 n 行 |
+| 分块 DELETE (放弃) | 1 | ≈ 块数 | ≈ 块数 | 0 | 删行; 已发到 TG 的片由孤儿清扫删 (它们不被任何 blob 引用) |
+| 维护: 清理分块残留 | 1 | = 表行数 | = 过期行数 | 0 | `DELETE FROM upload_parts WHERE created_at < 24 小时前`; 表里只有进行中的上传, 不建 created_at 索引 (省每块 1 行写) |
+
+一个 150 MB 文件用 rclone vendor=nextcloud (19Mi 块): 8 个分块 PUT 共 8 行写, MOVE 约 5 行写 (blob + node 及索引) + 删 8 行回执, 合计约 21 行写; REST 分片上传同一文件约 6 行写 (chunk 不写 D1, 只有 commit)。多出的是每块 2 行 (写入 + 删除)。按 Free 计划每天 10 万行写, 每天约可传 4700 个这样的文件。
+
+分块回执的有效期 24 小时 (`PART_TTL`) 必须小于孤儿清扫的 `SAFE_AGE` (25 小时): 清扫按消息 id 水位删除 25 小时前发出且没被任何 blob 引用的消息, 所以 MOVE 只接受 24 小时内的回执, 过期的会话回 400 并删行。
+
+## 10. 本地验证情况
 
 - `tsc --noEmit` 通过, 23 个单元测试通过。
 - `scripts/e2e.mjs` 27 项全部通过: 鉴权, 频道, 图床上传, 签名直链与篡改, 40 MB 三分片上传与缺片拒绝, 跨分片 Range, 完整下载, 秒传, 视频后缀 Range, 伪造回执, 列目录, 移动, 搜索, 删除与恢复, WebDAV 五项, 受限令牌三项, 分享两项。

@@ -174,24 +174,49 @@ curl -s https://drive.example.com/api/v1/mcp -H "Authorization: Bearer $TOKEN" -
 
 ## 3. WebDAV
 
-地址 `$BASE/dav/`, 用户名随意, 密码填令牌。
+地址 `$BASE/dav/`, 用户名随意, 密码填令牌。同一套接口也挂在 Nextcloud 形状的 `$BASE/remote.php/dav/files/<任意用户名>/` (#50), 给认 Nextcloud 的客户端用, 两个地址看到的是同一棵树。
 
-### rclone
+支持: 读写, 移动, 复制, 假锁 (Windows / Finder 要求), 配额 (RFC 4331), 修改时间 (`X-OC-Mtime` 与 PROPPATCH), 校验和 (`oc:checksums`), Nextcloud 分块上传。不支持: `Depth: infinity` 的 PROPFIND (回 403 `propfind-finite-depth`, 客户端会改成逐级列目录)。
+
+### rclone (推荐 vendor=nextcloud)
 
 ```bash
-rclone config create hxd webdav url=$BASE/dav vendor=other user=me pass=$(rclone obscure $TOKEN)
+rclone config create hxd webdav url=$BASE/remote.php/dav/files/me vendor=nextcloud user=me pass=$(rclone obscure $TOKEN) \
+  nextcloud_chunk_size=19Mi
 rclone ls hxd:
-rclone copy ./photos hxd:/photos --transfers 2
+rclone copy ./photos hxd:/photos --transfers 2      # 或命令行加 --webdav-nextcloud-chunk-size 19Mi
+rclone check ./photos hxd:/photos                    # 大小 + SHA1
 ```
 
-单个文件 ≤ 100 MB 时 WebDAV 上传最方便 (Worker 请求体上限 100 MB)。超过一片 (19 MiB) 的 PUT 要在 Worker 里按片切字节, 约 1.2 ms/MB CPU, 会超过 Free 计划每请求 10 ms (CF 对偶尔超出有宽限); 经常传大文件请用分片 API 或 Web 界面。
+- 大文件: 大于块大小的文件按块 PUT 到 `/remote.php/dav/uploads/me/<会话>/`, 最后 MOVE 合并。每块原生直通 Telegram 成为一片, 不受 Cloudflare 单请求 100 MB 上限影响, Worker CPU 也不随文件大小涨。块大小必须 ≤ 19 MiB (`19Mi` 正好是上限, rclone 默认 10Mi 也能用, 只是 TG 消息多一倍); 大了回 400 提示改这个参数。
+- 修改时间: 上传带 `X-OC-Mtime`, `rclone lsl` / 同步按源文件时间比较, 不会每次重传。
+- 校验和: rclone 上传时带 `OC-Checksum: SHA1:...`, 服务端原样存下 (不重算, 和 Nextcloud 一样), PROPFIND 回给 `rclone check`。要按内容核对用 `rclone check --download`。
+- 分块会话 24 小时内要 MOVE, 过期作废 (那些片由维护任务的孤儿清扫删掉)。
+- `vendor=other url=$BASE/dav` 仍可用, 但一个文件一个 PUT: 超过 100 MB 线上会被 Cloudflare 回 413; 超过一片 (19 MiB) 要在 Worker 里按片切字节, 约 1.2 ms/MB CPU, 会超过 Free 计划每请求 10 ms。也没有修改时间和校验和 (rclone 对 other 不发这些)。
 
 ### 其他客户端
 
-- Windows: RaiDrive 选 WebDAV, 或资源管理器 "映射网络驱动器" (需要 HTTPS)。
-- macOS Finder: 前往, 连接服务器, 填 `https://drive.example.com/dav/`。
-- Infuse, nPlayer, Kodi: 添加 WebDAV 源, 视频可直接拖动播放。
+- Windows: RaiDrive 选 WebDAV, 或资源管理器 "映射网络驱动器" (需要 HTTPS)。资源管理器默认只下载 50 MB 以内的文件, 改注册表 `HKLM\SYSTEM\CurrentControlSet\Services\WebClient\Parameters\FileSizeLimitInBytes` (DWORD, 最大 `0xFFFFFFFF` 约 4 GB) 后重启 WebClient 服务。
+- macOS Finder: 前往, 连接服务器, 填 `https://drive.example.com/dav/`。Finder 上传不带 Content-Length (分块传输编码), 这种 PUT 只收一片 (19 MiB) 以内, 更大的文件 413, 请用 rclone 或网页。
+- Infuse, nPlayer, Kodi: 添加 WebDAV 源, 地址 `$BASE/dav/`, 视频可直接拖动播放 (Range 原生支持)。
 - OpenList / AList: 添加 WebDAV 存储, 地址同上, 可把 HX-CF-Drive 和其他网盘挂在一起。
+
+### NAS 与媒体服务器
+
+- 群晖 Cloud Sync / Hyper Backup (WebDAV 目标): 只认 HTTPS, 填自定义域名或 `*.workers.dev`, 端口 443, 路径 `/dav`。它们要求目标根目录可写: 令牌要有 `write`, 用 `rootPath` 令牌时根就是那个目录。它们按普通 PUT 一次传整个文件, 单文件超过 100 MB 会被 Cloudflare 413: 大文件 (视频, 备份包) 改用 NAS 上的 rclone (群晖套件中心或 Docker) 走上面的 vendor=nextcloud。
+- Jellyfin / Emby / Plex: 媒体库要本地路径, 在 NAS 上用 rclone 挂载:
+  ```bash
+  rclone mount hxd:/media /mnt/hxd --vfs-cache-mode full --vfs-cache-max-size 50G --dir-cache-time 1h --allow-other
+  ```
+  `--vfs-cache-mode full` 让播放器的随机读和扫库读元数据走本地缓存, 不反复回源; 写入也先落盘再按块上传。
+- 只认 SMB / 只认普通 WebDAV 的设备 (电视, 老 NAS, 扫描仪): 在 NAS 上用 rclone 转一层, 设备连 NAS:
+  ```bash
+  rclone serve smb hxd: --addr :445 --vfs-cache-mode writes          # 新版 rclone
+  rclone serve webdav hxd: --addr :8080 --vfs-cache-mode writes --user u --pass p
+  ```
+  这样设备那边的大文件 PUT 由 rclone 收下, 再按块传上来, 绕过 100 MB 上限。
+- Infuse (Apple TV / iPhone) 可以直连 `$BASE/dav/` 播放, 不需要中转。
+- Cloudflare 安全设置: WAF 托管规则, Bot Fight Mode, 浏览器完整性检查会把 WebDAV 客户端 (没有浏览器指纹, 方法是 PROPFIND / MKCOL) 当机器人拦下, 表现为 403 或返回一页 HTML 挑战。在 Security → WAF → 自定义规则里给 `(starts_with(http.request.uri.path, "/dav") or starts_with(http.request.uri.path, "/remote.php"))` 加一条 Skip (跳过托管规则, 超级 Bot Fight Mode, 浏览器完整性检查); 免费计划的 Bot Fight Mode 不能按路径跳过, 只能整站关掉。
 
 ## 4. PicGo
 
