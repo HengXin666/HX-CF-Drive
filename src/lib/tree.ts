@@ -17,6 +17,8 @@ export interface NodeRow {
   /** 派生件 (#42): 缩略图 / 预览图的 blob id, 没有为 null */
   thumb_blob?: string | null;
   preview_blob?: string | null;
+  /** 客户端声明的修改时间 (#50, 毫秒), 没有为 null */
+  mtime?: number | null;
 }
 
 /**
@@ -115,7 +117,7 @@ export async function listChildrenPage(env: Env, parentId: string, limit: number
   return { items, next: more ? items[items.length - 1].name : null };
 }
 
-const COLS = 'id, parent_id, name, kind, size, mime, blob_id, created_at, updated_at, deleted_at, expires_at, thumb_blob, preview_blob';
+const COLS = 'id, parent_id, name, kind, size, mime, blob_id, created_at, updated_at, deleted_at, expires_at, thumb_blob, preview_blob, mtime';
 const nCols = COLS.split(', ').map((x) => 'n.' + x).join(', ');
 
 /** 整棵子树 (含自身, 未删除的), 一条递归 CTE 读完, 行读 ≈ 子树大小。最多返回 max 行 */
@@ -365,5 +367,7 @@ export function publicNode(n: NodeRow) {
     /** 有缩略图 / 预览图 (#42), 用 ?v=thumb / ?v=preview 读; 没有时不输出 */
     ...(n.thumb_blob ? { thumb: true } : {}),
     ...(n.preview_blob ? { preview: true } : {}),
+    /** 客户端声明的修改时间 (#50, 毫秒, WebDAV 写入); 没有时不输出 */
+    ...(n.mtime != null ? { mtime: n.mtime } : {}),
   };
 }

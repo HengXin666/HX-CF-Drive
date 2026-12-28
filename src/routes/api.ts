@@ -16,7 +16,8 @@ import { checkUrl, fetchMore, fetchStart } from '../services/fetchurl';
 import { EXPORT_PAGE, exportPage, IMPORT_BATCH, importRows, TABLES } from '../services/backup';
 import { cachedStats, invalidateStats, liveUsage, putStats, STAT_KEYS, usageFromCounters } from '../services/stats';
 import { ensureParts, IMMUTABLE, loadBlob, serveNode } from '../services/serve';
-import { commitUpload, FORM_PASS_MIN, foldReceipts, initUpload, MULTIPART_TOO_LARGE, openMultipart, openTicket, openTicketBare, putChunk, uploadFormPass, uploadStream } from '../services/upload';
+import { commitUpload, foldReceipts, initUpload, openTicket, openTicketBare, putChunk, uploadStream } from '../services/upload';
+import { FORM_PASS_MIN, MULTIPART_TOO_LARGE, openMultipart, uploadFormPass } from '../services/multipart';
 import { type BatchReq, runBatch } from '../services/batch';
 import { DERIVED_CACHE, putDerived, serveVariant, variantOf } from '../services/derived';
 import { type Category, CATEGORIES, categorySql } from '../lib/category';
@@ -139,14 +140,15 @@ export async function copyPlan(env: Env, src: NodeRow, parentId: string, name: s
     // 派生件 (#42) 跟着复制, 引用一起加
     for (const b of [n.blob_id, n.thumb_blob, n.preview_blob]) if (b) refs.set(b, (refs.get(b) ?? 0) + 1);
     const top = n.id === src.id;
-    return [ids.get(n.id), top ? parentId : ids.get(n.parent_id!), top ? name : n.name, n.kind, n.size, n.mime, n.blob_id, n.thumb_blob ?? null, n.preview_blob ?? null];
+    return [ids.get(n.id), top ? parentId : ids.get(n.parent_id!), top ? name : n.name, n.kind, n.size, n.mime, n.blob_id, n.thumb_blob ?? null, n.preview_blob ?? null, n.mtime ?? null];
   });
   const stmts: D1PreparedStatement[] = [];
   for (let i = 0; i < values.length; i += COPY_ROWS_PER_STMT) {
     stmts.push(env.DB.prepare(
-      `INSERT INTO nodes (id, parent_id, name, kind, size, mime, blob_id, thumb_blob, preview_blob, created_at, updated_at)
+      `INSERT INTO nodes (id, parent_id, name, kind, size, mime, blob_id, thumb_blob, preview_blob, mtime, created_at, updated_at)
        SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]'),
-              json_extract(value, '$[4]'), json_extract(value, '$[5]'), json_extract(value, '$[6]'), json_extract(value, '$[7]'), json_extract(value, '$[8]'), ?2, ?2
+              json_extract(value, '$[4]'), json_extract(value, '$[5]'), json_extract(value, '$[6]'), json_extract(value, '$[7]'), json_extract(value, '$[8]'),
+              json_extract(value, '$[9]'), ?2, ?2
        FROM json_each(?1)`,
     ).bind(JSON.stringify(values.slice(i, i + COPY_ROWS_PER_STMT)), t));
   }
