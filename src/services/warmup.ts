@@ -23,7 +23,8 @@
 import type { Env } from '../env';
 import { inWarmup } from '../lib/rt';
 import { sealJson } from '../lib/sign';
-import { parseMultipart, RECEIPT, TICKET } from './upload';
+import { RECEIPT, TICKET } from './upload';
+import { parseMultipart } from './multipart';
 
 type App = { fetch(req: Request, env: Env, ctx: ExecutionContext): Response | Promise<Response> };
 

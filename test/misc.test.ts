@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { openJson, sealJson, signLink, verifyLink } from '../src/lib/sign';
 import { splitPath, validName } from '../src/lib/util';
-import { chunkCountOf, expectedChunkSize, indexOf, MULTIPART_MAX, openMultipart, parseMultipart } from '../src/services/upload';
+import { chunkCountOf, expectedChunkSize } from '../src/services/upload';
+import { indexOf, MULTIPART_MAX, openMultipart, parseMultipart } from '../src/services/multipart';
 import { readCapped } from '../src/services/fetchurl';
 import { multipartFrame, sliceStream } from '../src/drivers/tg';
 import { BLOCK, BodyError, ByteReader, pumpBytes } from '../src/lib/bytes';

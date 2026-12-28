@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { invalidateBotCache, invalidateChannelCache } from '../src/drivers/tg';
-import { uploadFormPass } from '../src/services/upload';
+import { uploadFormPass } from '../src/services/multipart';
 
 function fakeDb() {
   const batches: { sql: string; args: unknown[] }[][] = [];
