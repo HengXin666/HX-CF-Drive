@@ -5,7 +5,7 @@
  */
 import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../env';
-import { num } from '../env';
+import { chunkSizeOf, num } from '../env';
 import { requireScope } from '../lib/auth';
 import {
   assertAccess, childByName, listChildren, mkdir, moveNode, type NodeRow, resolvePath, trashNode,
@@ -17,6 +17,11 @@ import { uploadStream } from '../services/upload';
 import { copyTree } from './api';
 
 export const dav = new Hono<AppEnv>();
+
+/** 挂到主应用 */
+export function mountDav(app: Hono<AppEnv>) {
+  app.route('/dav', dav);
+}
 type C = Context<AppEnv>;
 
 const PREFIX = '/dav';
@@ -118,10 +123,23 @@ dav.put('/*', requireScope('write'), async (c) => {
   const { parent, name } = parentAndName(rel(c));
   const dir = await resolvePath(c.env, p.rootId, parent);
   if (!dir || dir.kind !== 'dir') return c.body(null, 409);
-  const len = Number(c.req.header('Content-Length') ?? NaN);
-  if (!Number.isFinite(len)) return c.body('Content-Length required (chunked PUT not supported)', 411);
+  let len = Number(c.req.header('Content-Length') ?? NaN);
+  let body: ReadableStream<Uint8Array> = c.req.raw.body ?? new ReadableStream({ start: (ctl) => ctl.close() });
+  if (!Number.isFinite(len)) {
+    // 没有 Content-Length (Transfer-Encoding: chunked, macOS Finder 这样传): 原生一次读入, 只收一片以内
+    const max = chunkSizeOf(c.env);
+    const tooBig = `PUT without Content-Length is limited to ${max} bytes; send Content-Length, or use chunked upload (rclone vendor=nextcloud, /api/v1/uploads)`;
+    // Finder 会带 X-Expected-Entity-Length, 已知超了就不读进内存
+    if (Number(c.req.header('X-Expected-Entity-Length') ?? 0) > max) {
+      await c.req.raw.body?.cancel().catch(() => {});
+      throw new HttpError(413, tooBig);
+    }
+    const buf = await c.req.arrayBuffer();
+    if (buf.byteLength > max) throw new HttpError(413, tooBig);
+    len = buf.byteLength;
+    body = new Blob([buf]).stream();
+  }
   const existed = !!(await childByName(c.env, dir.id, name));
-  const body = c.req.raw.body ?? new ReadableStream({ start: (ctl) => ctl.close() });
   await uploadStream(c.env, p, { parentId: dir.id, parent: dir, name, size: len, mime: c.req.header('Content-Type') || undefined, overwrite: true }, body);
   return c.body(null, existed ? 204 : 201);
 });

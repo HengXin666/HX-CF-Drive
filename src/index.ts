@@ -5,7 +5,7 @@ import type { AppEnv, Env } from './env';
 import { buildInfo } from './lib/build';
 import { HttpError } from './lib/util';
 import { api } from './routes/api';
-import { dav } from './routes/dav';
+import { mountDav } from './routes/dav';
 import { mcp } from './routes/mcp';
 import { pub } from './routes/public';
 import { runMaintenance } from './services/maintenance';
@@ -50,7 +50,7 @@ app.get('/api/health', async (c) => c.json({ ok: true, name: 'HX-CF-Drive', vers
 app.get('/api/v1/version', async (c) => c.json(await buildInfo(c.env), 200, { 'Cache-Control': 'no-cache' }));
 app.route('/api/v1/mcp', mcp);
 app.route('/api/v1', api);
-app.route('/dav', dav);
+mountDav(app);
 app.route('/', pub);
 
 // 其余路径交给静态前端
