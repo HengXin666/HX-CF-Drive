@@ -4,7 +4,7 @@ import { ContextMenu, useContextMenu } from '../components/ContextMenu';
 import { Icon, IconButton } from '../components/Icon';
 import { Grid } from '../components/Grid';
 import { ImageCell } from '../components/ImageCell';
-import type { PreviewTarget } from '../components/Preview';
+import { usePreview } from '../components/preview/usePreview';
 import { PromptDialog, type PromptRequest } from '../components/PromptDialog';
 import { RevealDialog, type RevealRequest } from '../components/RevealDialog';
 import { Meta, Page } from '../components/Shell';
@@ -12,7 +12,7 @@ import { type Column, DataTable } from '../components/Table';
 import { UploadQueue, uploads } from '../components/UploadQueue';
 import { fileIcon } from '../icons';
 import { admin, ApiError, fmtSize, fmtTime, fs, joinPath, type Node, shares, tempLink, type TokenRow } from '../lib/api';
-import { cellImage, hasVariant, isImage, load as loadImage, peek, usePrefs } from '../lib/imgcache';
+import { cellImage, isImage, peek, usePrefs } from '../lib/imgcache';
 import { type Category, CATEGORIES, CATEGORY_LABEL, categoryOf } from '../../../src/lib/category';
 import type { IconName } from '../icons';
 import { fromClipboard, fromDrop, fromInput } from '../lib/picker';
@@ -44,6 +44,8 @@ const parentOf = (p: string) => p.replace(/\/[^/]+\/?$/, '') || '/';
 /** 和服务端 listChildren 一样的顺序: 目录在前, 名字按 locale 不分大小写 */
 const COLL = new Intl.Collator(undefined, { sensitivity: 'base' });
 const byKindName = (a: Node, b: Node) => (a.kind === b.kind ? COLL.compare(a.name, b.name) : a.kind < b.kind ? -1 : 1);
+/** 能在弹窗里看的类型, 其余直接下载 */
+const canPreview = (n: Node) => /^(image|video|audio)\//.test(n.mime ?? '') || n.mime === 'application/pdf' || !!n.mime?.startsWith('text/');
 const within = (p: string, dir: string) => dir === '/' || p === dir || p.startsWith(dir + '/');
 
 /**
@@ -102,7 +104,8 @@ export function Files({ path, go, isAdmin }: { path: string; go: (p: string) => 
   const [renaming, setRenaming] = useState<Node[] | null>(null);
   /** 批量复制 / 重命名成功后清掉多选 */
   const clearSel = useRef<(() => void) | null>(null);
-  const [preview, setPreview] = useState<PreviewTarget | null>(null);
+  const pv = usePreview(canPreview);
+  const preview = pv.target;
   const [linking, setLinking] = useState<Node[] | null>(null);
   const [settings, setSettings] = useState(false);
   // 弹窗用过一次才挂载 (懒加载的代码到那时才下载)
@@ -222,29 +225,10 @@ export function Files({ path, go, isAdmin }: { path: string; go: (p: string) => 
     const url = await tempLink(n);
     await download(url, n.name, n.size, () => {});
   };
-  /** 图片原图走缓存: 命中直接显示, 没命中取一次原图并留在缓存里, 下次点开不再请求; 不签直链 */
-  const original = async (n: Node) => {
-    const hit = peek(n);
-    // 正在看预览图: 原图到之前继续显示预览图, 按钮转圈
-    setPreview((p) => (hit ? { node: n, url: hit } : p?.node.id === n.id && p.reduced ? { ...p, loading: true } : { node: n, url: '' }));
-    const url = await loadImage(n).catch((e: Error) => { toast.error(e.message); return null; });
-    setPreview((p) => (p?.node.id !== n.id ? p : url ? { node: n, url } : { ...p, loading: false }));
-  };
   const open = async (n: Node) => {
     if (n.kind === 'dir') { go(full(n).fullPath); return; }
-    if (isImage(n)) {
-      // 有预览图 (#42) 且原图还没缓存: 先显示预览图, 点「原图」再拉原文件; 预览图取不到就回落原图
-      if (hasVariant(n, 'preview') && !peek(n)) {
-        setPreview({ node: n, url: peek(n, 'preview') ?? '', reduced: true });
-        const url = await loadImage(n, 'preview').catch(() => null);
-        if (url) { setPreview((p) => (p?.node.id === n.id ? { node: n, url, reduced: true } : p)); return; }
-      }
-      await original(n);
-      return;
-    }
-    const url = await tempLink(n);
-    if (/^(image|video|audio)\//.test(n.mime ?? '') || n.mime === 'application/pdf' || n.mime?.startsWith('text/')) setPreview({ node: n, url });
-    else await download(url, n.name, n.size, () => {});
+    if (canPreview(n)) { await pv.open(n, list); return; }
+    await download(await tempLink(n), n.name, n.size, () => {});
   };
 
   const act = async (fn: () => Promise<unknown>, ok?: string) => {
@@ -645,7 +629,7 @@ export function Files({ path, go, isAdmin }: { path: string; go: (p: string) => 
         {used.rename && <RenameDialog nodes={renaming} onClose={() => setRenaming(null)} onDone={() => { clearSel.current?.(); changed(); }} />}
         {used.settings && <UploadSettings open={settings} onClose={() => { setSettings(false); setRows((r) => r.map((x) => ({ ...x }))); }} />}
         {used.link && <LinkDialog nodes={linking} onClose={() => setLinking(null)} />}
-        {used.preview && <Preview target={preview} onClose={() => setPreview(null)} onDownload={(n) => void save(n)} onOriginal={(n) => void original(n)} />}
+        {used.preview && <Preview target={preview} pos={{ index: pv.index, total: pv.total }} onNav={pv.nav} onClose={pv.close} onDownload={(n) => void save(n)} onOriginal={(n) => void pv.original(n)} />}
       </Suspense>
       <UploadQueue />
     </Page>
