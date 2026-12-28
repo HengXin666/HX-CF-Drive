@@ -5,6 +5,7 @@ import { Icon, IconButton } from '../components/Icon';
 import { Grid } from '../components/Grid';
 import { ImageCell } from '../components/ImageCell';
 import { usePreview } from '../components/preview/usePreview';
+import { previewable } from '../lib/kind';
 import { PromptDialog, type PromptRequest } from '../components/PromptDialog';
 import { RevealDialog, type RevealRequest } from '../components/RevealDialog';
 import { Meta, Page } from '../components/Shell';
@@ -44,8 +45,6 @@ const parentOf = (p: string) => p.replace(/\/[^/]+\/?$/, '') || '/';
 /** 和服务端 listChildren 一样的顺序: 目录在前, 名字按 locale 不分大小写 */
 const COLL = new Intl.Collator(undefined, { sensitivity: 'base' });
 const byKindName = (a: Node, b: Node) => (a.kind === b.kind ? COLL.compare(a.name, b.name) : a.kind < b.kind ? -1 : 1);
-/** 能在弹窗里看的类型, 其余直接下载 */
-const canPreview = (n: Node) => /^(image|video|audio)\//.test(n.mime ?? '') || n.mime === 'application/pdf' || !!n.mime?.startsWith('text/');
 const within = (p: string, dir: string) => dir === '/' || p === dir || p.startsWith(dir + '/');
 
 /**
@@ -104,7 +103,7 @@ export function Files({ path, go, isAdmin }: { path: string; go: (p: string) => 
   const [renaming, setRenaming] = useState<Node[] | null>(null);
   /** 批量复制 / 重命名成功后清掉多选 */
   const clearSel = useRef<(() => void) | null>(null);
-  const pv = usePreview(canPreview);
+  const pv = usePreview(previewable);
   const preview = pv.target;
   const [linking, setLinking] = useState<Node[] | null>(null);
   const [settings, setSettings] = useState(false);
@@ -227,8 +226,8 @@ export function Files({ path, go, isAdmin }: { path: string; go: (p: string) => 
   };
   const open = async (n: Node) => {
     if (n.kind === 'dir') { go(full(n).fullPath); return; }
-    if (canPreview(n)) { await pv.open(n, list); return; }
-    await download(await tempLink(n), n.name, n.size, () => {});
+    // 不能预览的也打开弹窗, 显示文件信息和下载按钮, 不再一点就下载
+    await pv.open(n, list);
   };
 
   const act = async (fn: () => Promise<unknown>, ok?: string) => {

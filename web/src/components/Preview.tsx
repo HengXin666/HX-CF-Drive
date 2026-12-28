@@ -1,35 +1,34 @@
 // 预览弹窗外壳: 标题栏, 画廊 (← / → 与两侧按钮, Esc 关闭), 按类型交给各个视图
-import { type KeyboardEvent, useEffect, useState } from 'react';
+import { type KeyboardEvent, useState } from 'react';
 import { fmtSize, type Node } from '../lib/api';
+import { kindOf } from '../lib/kind';
 import { Button, cn, Dialog, DialogContent, DialogHeader, DialogTitle } from '../ui';
 import { Icon } from './Icon';
 import { useDemoSrc } from '../demo/media';
 import type { PreviewTarget } from './preview/usePreview';
 import { ZoomImage } from './preview/ZoomImage';
+import { TextView } from './preview/TextView';
+import { MarkdownView } from './preview/MarkdownView';
+import { FileCard } from './preview/FileCard';
 
 export type { PreviewTarget };
 
-function TextView({ url }: { url: string }) {
-  const [text, setText] = useState('加载中...');
-  useEffect(() => {
-    fetch(url, { headers: { Range: 'bytes=0-262143' } }).then((r) => r.text()).then(setText, (e) => setText(String(e)));
-  }, [url]);
-  return <pre className="max-h-[70vh] overflow-auto rounded-lg border bg-muted/40 p-4 font-mono text-[12.5px] leading-relaxed whitespace-pre-wrap">{text}</pre>;
-}
-
 /** 键盘切换时不抢输入框和媒体控件自己的方向键 */
-const ownsArrows = (el: EventTarget) => (el as HTMLElement).closest?.('input, textarea, select, video, audio, [role=menu], [role=slider]');
+const ownsArrows = (el: EventTarget) => (el as HTMLElement).closest?.('input, textarea, select, video, audio, [role=menu], [role=slider], [role=radio]');
 
 export function Preview({ target, pos, onNav, onClose, onDownload, onOriginal }: {
   target: PreviewTarget | null; pos?: { index: number; total: number }; onNav?: (d: number) => void;
   onClose: () => void; onDownload: (n: Node) => void; onOriginal?: (n: Node) => void;
 }) {
-  const mime = target?.node.mime ?? '';
+  const kind = target ? kindOf(target.node) : 'other';
+  // 浏览器解不了的图片 (HEIC, TIFF 等) 改显示文件卡片
+  const [broken, setBroken] = useState('');
   // 图片来自缓存时是 blob URL, 直接用; 空串表示还在取
   const url = target?.url || undefined;
   const local = !!url?.startsWith('blob:');
   // 演示模式: 直链只存在于浏览器内的拦截层, 媒体元素先换成 blob URL
-  const demo = __DEMO__ ? useDemoSrc(local ? undefined : url) : undefined;
+  const media = kind === 'image' || kind === 'video' || kind === 'audio' || kind === 'pdf';
+  const demo = __DEMO__ ? useDemoSrc(local || !media ? undefined : url) : undefined;
   const src = local ? url : __DEMO__ ? demo : url;
   const multi = !!pos && pos.total > 1 && pos.index >= 0 && !!onNav;
   const onKey = (e: KeyboardEvent) => {
@@ -70,24 +69,30 @@ export function Preview({ target, pos, onNav, onClose, onDownload, onOriginal }:
         </DialogHeader>
         <div className="relative">
           {/* 图片两侧再放一对大按钮; 文本和视频不盖住内容, 用标题栏里的 */}
-          {multi && mime.startsWith('image/') && (
+          {multi && kind === 'image' && (
             <>
               <Button size="icon" variant="outline" tabIndex={-1} aria-hidden title="上一个 (←)" className={cn(side, 'left-2')} onClick={() => onNav!(-1)}><Icon name="prev" /></Button>
               <Button size="icon" variant="outline" tabIndex={-1} aria-hidden title="下一个 (→)" className={cn(side, 'right-2')} onClick={() => onNav!(1)}><Icon name="chevron" /></Button>
             </>
           )}
-          {target && (!url ? (
+          {target && (kind === 'other' ? (
+            <FileCard node={target.node} onDownload={onDownload} />
+          ) : kind === 'image' && broken === target.node.id ? (
+            <FileCard node={target.node} note="浏览器无法显示这张图片, 下载后用本地应用打开" onDownload={onDownload} />
+          ) : !url || (kind !== 'code' && kind !== 'text' && kind !== 'markdown' && !src) ? (
             <div className="grid h-[40vh] place-items-center text-sm text-muted-foreground"><span className="flex items-center gap-2"><Icon name="spinner" className="size-5 animate-spin" />{target.reduced ? '加载预览图…' : '加载中…'}</span></div>
-          ) : mime.startsWith('image/') ? (
-            src ? <ZoomImage src={src} alt={target.node.name} onSwipe={multi ? onNav : undefined} /> : null
-          ) : mime.startsWith('video/') ? (
+          ) : kind === 'image' ? (
+            <ZoomImage src={src!} alt={target.node.name} onSwipe={multi ? onNav : undefined} onError={() => setBroken(target.node.id)} />
+          ) : kind === 'video' ? (
             <video key={url} src={src} controls autoPlay className="max-h-[72vh] w-full rounded-lg bg-black" />
-          ) : mime.startsWith('audio/') ? (
+          ) : kind === 'audio' ? (
             <audio key={url} src={src} controls autoPlay className="w-full" />
-          ) : mime.startsWith('text/') ? (
-            <TextView url={url} />
+          ) : kind === 'markdown' ? (
+            <MarkdownView key={url} node={target.node} url={url} />
+          ) : kind === 'code' || kind === 'text' ? (
+            <TextView key={url} node={target.node} url={url} />
           ) : (
-            <iframe src={src} title={target.node.name} className="h-[72vh] w-full rounded-lg bg-white" />
+            <iframe src={src} title={target.node.name} className="h-[72vh] w-full rounded-lg border" />
           ))}
         </div>
       </DialogContent>
