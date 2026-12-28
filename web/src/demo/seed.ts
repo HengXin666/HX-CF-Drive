@@ -3,6 +3,7 @@ import { type DNode, type Meta, now, putData, save, sha256Hex, state } from './d
 import { insert, mkdirp, resolvePath, ROOT, trash } from './tree';
 import { makeDerived } from '../lib/derive';
 import { attachBlob, storeBlob } from './derived';
+import { makeClip } from './clip';
 
 const DAY = 86400_000;
 
@@ -169,6 +170,29 @@ const API_JSON = JSON.stringify({
   scopes: ['read', 'write', 'admin'],
 }, null, 2);
 
+// 预览对比素材: 存成 octet-stream 的 JSON, 被浏览器当成 video/mp2t 的 TypeScript, 一段字幕
+const CONFIG_JSON = JSON.stringify({ name: 'hx-cf-drive', chunkSize: 19922944, webdav: { enabled: true, readonly: false }, derive: { thumb: 320, preview: 1600, format: 'webp' } });
+const RETRY_TS = `// 指数退避重试: 429 按 Retry-After 等待
+export async function retry<T>(fn: () => Promise<T>, tries = 3): Promise<T> {
+  for (let i = 0; ; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (i >= tries) throw e;
+      await new Promise((ok) => setTimeout(ok, ((e as { retryAfter?: number }).retryAfter ?? 2 ** i) * 1000));
+    }
+  }
+}
+`;
+const WAVE_VTT = `WEBVTT
+
+00:00:00.000 --> 00:00:01.000
+潮水涨上来了
+
+00:00:01.000 --> 00:00:02.000
+浪一层层推向岸边
+`;
+
 const NOTES = `# 存储笔记
 
 - 单个 Bot 每频道约 20 条/分钟, 多 Bot 轮转可以提速
@@ -215,6 +239,8 @@ export async function seed(): Promise<void> {
   await file('/', 'README.md', text(README, 'text/markdown'), 'text/markdown', 1);
   await file('/文档', '更新日志.txt', text(CHANGELOG, 'text/plain'), 'text/plain', 3);
   await file('/文档', '接口示例.json', text(API_JSON, 'application/json'), 'application/json', 5);
+  await file('/文档', 'config.json', text(CONFIG_JSON, 'application/octet-stream'), 'application/octet-stream', 4);
+  await file('/文档', 'retry.ts', text(RETRY_TS, 'video/mp2t'), 'video/mp2t', 3);
   await file('/文档/笔记', '存储笔记.md', text(NOTES, 'text/markdown'), 'text/markdown', 2);
   const hill = await file('/图片', '壁纸-山峦.svg', text(svgMountains(), 'image/svg+xml'), 'image/svg+xml', 7);
   await file('/图片/2026', '极光.svg', text(svgAurora(), 'image/svg+xml'), 'image/svg+xml', 4);
@@ -234,6 +260,13 @@ export async function seed(): Promise<void> {
   } catch (e) {
     console.warn('演示缩略图生成失败', e);
   }
+  // 现录一段 2 秒 webm 配同名字幕; 录不了就不放
+  const wave = await makeClip().catch(() => null);
+  if (wave) {
+    await file('/视频', '海浪.webm', wave, 'video/webm', 1);
+    await file('/视频', '海浪.vtt', text(WAVE_VTT, 'text/vtt'), 'text/vtt', 1);
+  }
+  await file('/软件', '素材包.zip', { virtual: 48_237_568 }, 'application/zip', 12);
   await file('/软件', 'ubuntu-24.04-desktop-amd64.iso', { virtual: 6_114_656_256 }, 'application/x-iso9660-image', 15);
   await file('/备份', '相册备份-2025.tar.zst', { virtual: 3_651_272_704 }, 'application/zstd', 30);
 
