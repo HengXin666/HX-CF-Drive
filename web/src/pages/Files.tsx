@@ -18,6 +18,7 @@ import { type Category, CATEGORIES, CATEGORY_LABEL, categoryOf } from '../../../
 import type { IconName } from '../icons';
 import { fromClipboard, fromDrop, fromInput } from '../lib/picker';
 import { download } from '../lib/transfer';
+import { invalidateDir, isMissing, patchDir, useDirList } from '../lib/dirCache';
 import { getPrefs } from '../lib/compress';
 import {
   Button, cn, confirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Input, toast,
@@ -89,8 +90,11 @@ function Crumbs({ path, go }: { path: string; go: (p: string) => void }) {
 type Item = Node & { fullPath: string };
 
 export function Files({ path, go, isAdmin }: { path: string; go: (p: string) => void; isAdmin: boolean }) {
-  const [rows, setRows] = useState<Node[]>([]);
-  const [loading, setLoading] = useState(true);
+  // 目录列表走内存缓存 (#50): 进过的目录先画出来, 后台再刷新
+  const { rows, setRows, patch, loading, reload } = useDirList(path, (e) => {
+    toast.error((e as Error).message);
+    if (isMissing(e)) go('/');
+  });
   const [q, setQ] = useState('');
   const [searching, setSearching] = useState<Node[] | null>(null);
   const [searchedQ, setSearchedQ] = useState('');
@@ -144,37 +148,29 @@ export function Files({ path, go, isAdmin }: { path: string; go: (p: string) => 
     }
   };
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      setRows((await fs.list(path)).children);
-    } catch (e) {
-      toast.error((e as Error).message);
-      if (e instanceof ApiError && e.status === 404) go('/');
-    } finally {
-      setLoading(false);
-    }
-  }, [path, go]);
-
-  useEffect(() => { setSearching(null); setQ(''); setCat(''); void load(); }, [load]);
+  useEffect(() => { setSearching(null); setQ(''); setCat(''); }, [path]);
   // 用量统计是维护任务写的快照, 文件操作和上传不会让它马上变, 所以这里不再刷新侧栏 (以前每传完一个文件就全表扫一次 nodes + blobs)
-  const changed = useCallback(() => { void load(); }, [load]);
+  // 本页改动后: 当前目录重拉 (不显示加载态), also 是同时变了的目录 (如移动的目标), gone 是改名, 移走, 删掉的目录 (连子目录缓存一起丢)
+  const changed = useCallback((also: string[] = [], gone: string[] = []) => { invalidateDir(also, gone); void reload(true); }, [reload]);
   // 上传完一个文件: 服务端返回的节点直接插进当前列表 (同名的覆盖), 不再每个文件重新列一次目录
   const pathRef = useRef(path);
   pathRef.current = path;
   // 传进了当前目录的子目录 (文件夹上传): 新目录要等全部传完重新列一次才看得到
   const nested = useRef(false);
-  const loadRef = useRef(load);
-  loadRef.current = load;
+  const live = useRef({ reload, patch });
+  live.current = { reload, patch };
   useEffect(() => uploads.bind({
     onUploaded: (node, dir) => {
+      const put = (list: Node[]) => [...list.filter((x) => x.id !== node.id && x.name !== node.name), node].sort(byKindName);
       if (dir !== pathRef.current) {
+        // 传进了别的目录 (如离开后才传完): 有缓存就直接插进去
+        patchDir(dir, put);
         if (dir.startsWith(pathRef.current === '/' ? '/' : pathRef.current + '/')) nested.current = true;
         return;
       }
-      setRows((list) => [...list.filter((x) => x.id !== node.id && x.name !== node.name), node].sort(byKindName));
+      live.current.patch(put);
     },
-    onIdle: () => { if (nested.current) { nested.current = false; void loadRef.current(); } },
+    onIdle: () => { if (nested.current) { nested.current = false; void live.current.reload(true); } },
   }), []);
 
   /** 文件夹上传: 文件按相对路径进队列, 空目录先建出来 */
@@ -253,7 +249,7 @@ export function Files({ path, go, isAdmin }: { path: string; go: (p: string) => 
 
   const rename = (n: Node) => setPrompt({
     title: '重命名', fields: [{ key: 'name', label: '新名称', value: n.name }],
-    onOk: async (v) => { await fs.move(n.id, undefined, v.name.trim()); changed(); },
+    onOk: async (v) => { await fs.move(n.id, undefined, v.name.trim()); changed([], n.kind === 'dir' ? [full(n).fullPath] : []); },
   });
   /** 设置 / 取消到期 (#22 TTL) */
   const expire = (n: Node) => setPrompt({
@@ -321,6 +317,7 @@ export function Files({ path, go, isAdmin }: { path: string; go: (p: string) => 
       confirmText: dirs.length ? (one ? one.name : '删除') : undefined,
     });
     if (!ok) return;
+    invalidateDir([], dirs.map((d) => d.fullPath));
     // 一个请求批量删除 (#22, 服务端一个 D1 batch), 不再逐项调用
     await act(async () => {
       const r = await fs.batch({ op: 'delete', ids: items.map((n) => n.id) });
@@ -338,13 +335,13 @@ export function Files({ path, go, isAdmin }: { path: string; go: (p: string) => 
       danger: true,
     }))) return;
     const r = await fs.batch({ op: 'move', ids: items.map((n) => n.id), toPath: to });
-    changed();
+    changed([to], items.filter((n) => n.kind === 'dir').map((n) => n.fullPath));
     if (r.failed.length) throw new Error(batchErr(items, r.failed));
     toast.success(items.length > 1 ? `已移动 ${items.length} 项到 ${to}` : `已移动到 ${to}`);
   };
   const copyTo = async (items: Item[], to: string) => {
     const r = await fs.batch({ op: 'copy', ids: items.map((n) => n.id), toPath: to });
-    changed();
+    changed([to]);
     if (r.failed.length) throw new Error(batchErr(items, r.failed));
     clearSel.current?.();
     toast.success(`已复制 ${r.ok} 项到 ${to}`);
@@ -352,8 +349,8 @@ export function Files({ path, go, isAdmin }: { path: string; go: (p: string) => 
 
   // 列定义 memo 化 (#23): 只在图片开关或搜索状态变化时重建, 表格 (TanStack 列定义) 不再每次 render 都重算;
   // 列里用到的操作每次 render 更新到 ref, 点下去总是最新的闭包
-  const act$ = useRef({ save, share, remove, full, changed, setLinking, expire, toggleStar, stars });
-  act$.current = { save, share, remove, full, changed, setLinking, expire, toggleStar, stars };
+  const act$ = useRef({ save, share, remove, full, rename, setLinking, expire, toggleStar, stars });
+  act$.current = { save, share, remove, full, rename, setLinking, expire, toggleStar, stars };
   const isSearch = !!searching;
   const columns = useMemo<Column<Node>[]>(() => [
     { key: 'name', header: '名称', sort: (n) => (n.kind === 'dir' ? '0' : '1') + n.name.toLowerCase(), render: (n) => {
@@ -396,10 +393,7 @@ export function Files({ path, go, isAdmin }: { path: string; go: (p: string) => 
                 <Icon name="link" /> 复制链接…
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem onSelect={() => setPrompt({
-              title: '重命名', fields: [{ key: 'name', label: '新名称', value: n.name }],
-              onOk: async (v) => { await fs.move(n.id, undefined, v.name.trim()); act$.current.changed(); },
-            })}><Icon name="rename" /> 重命名</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => act$.current.rename(n)}><Icon name="rename" /> 重命名</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => setMoving([act$.current.full(n)])}><Icon name="move" /> 移动到…</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => act$.current.expire(n)}><Icon name="clock" /> 设置到期…</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => void act$.current.toggleStar(n)}><Icon name={act$.current.stars.has(n.id) ? 'starOff' : 'star'} /> {act$.current.stars.has(n.id) ? '取消收藏' : '收藏'}</DropdownMenuItem>
@@ -474,10 +468,7 @@ export function Files({ path, go, isAdmin }: { path: string; go: (p: string) => 
         onClick={() => setView(view === 'grid' ? 'list' : 'grid')}>
         <Icon name={view === 'grid' ? 'list' : 'grid'} />
       </Button>
-      <Button size="sm" variant="outline" aria-label="新建目录" onClick={() => setPrompt({
-        title: '新建目录', fields: [{ key: 'name', label: '目录名' }],
-        onOk: async (v) => { await fs.mkdir(joinPath(path, v.name.trim())); changed(); },
-      })}>
+      <Button size="sm" variant="outline" aria-label="新建目录" onClick={mkdir}>
         <Icon name="newFolder" /><span className="hidden sm:inline">新建目录</span>
       </Button>
       <DropdownMenu>
@@ -604,7 +595,7 @@ export function Files({ path, go, isAdmin }: { path: string; go: (p: string) => 
             <DropdownMenuItem onSelect={mkdir}><Icon name="newFolder" /> 新建目录</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => picker.current?.click()}><Icon name="upload" /> 上传文件</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => dirPicker.current?.click()}><Icon name="folderUp" /> 上传文件夹</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => void load()}><Icon name="refresh" /> 刷新</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => void reload(true)}><Icon name="refresh" /> 刷新</DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => setImg({ ...img, on: !img.on })}><Icon name={img.on ? 'close' : 'image'} /> {img.on ? '关闭图片预览' : '在列表里显示图片'}</DropdownMenuItem>
           </>
@@ -625,7 +616,7 @@ export function Files({ path, go, isAdmin }: { path: string; go: (p: string) => 
           <MoveDialog copy nodes={copying} from={copying?.length ? parentOf(copying[0].fullPath) : path}
             onClose={() => setCopying(null)} onMove={(to) => copyTo(copying ?? [], to)} />
         )}
-        {used.rename && <RenameDialog nodes={renaming} onClose={() => setRenaming(null)} onDone={() => { clearSel.current?.(); changed(); }} />}
+        {used.rename && <RenameDialog nodes={renaming} onClose={() => setRenaming(null)} onDone={() => { clearSel.current?.(); changed([], (renaming ?? []).filter((n) => n.kind === 'dir').map((n) => full(n).fullPath)); }} />}
         {used.settings && <UploadSettings open={settings} onClose={() => { setSettings(false); setRows((r) => r.map((x) => ({ ...x }))); }} />}
         {used.link && <LinkDialog nodes={linking} onClose={() => setLinking(null)} />}
         {used.preview && <Preview target={preview} pos={{ index: pv.index, total: pv.total }} siblings={pv.dir} onNav={pv.nav} onClose={pv.close} onDownload={(n) => void save(n)} onOriginal={(n) => void pv.original(n)} />}
