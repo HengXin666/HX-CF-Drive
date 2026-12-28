@@ -27,6 +27,8 @@ function displayOrder(list: Node[]): Node[] {
 export function usePreview(canPreview: (n: Node) => boolean) {
   const [target, setTarget] = useState<PreviewTarget | null>(null);
   const [items, setItems] = useState<Node[]>([]);
+  // 打开时所在列表的全部项 (找同名字幕用)
+  const [dir, setDir] = useState<Node[]>([]);
   // 最近一次要看的文件: 快速连按时, 晚到的旧结果不覆盖新的
   const want = useRef('');
   const set = (id: string, f: (p: PreviewTarget | null) => PreviewTarget | null) => setTarget((p) => (want.current === id ? f(p) : p));
@@ -72,6 +74,7 @@ export function usePreview(canPreview: (n: Node) => boolean) {
     // 不能预览的文件单独看, 不进画廊
     const g = canPreview(n) ? displayOrder(list).filter((x) => x.kind === 'file' && canPreview(x)) : [n];
     setItems(g);
+    setDir(list);
     const i = g.findIndex((x) => x.id === n.id);
     preload(g[i + 1]);
     await show(n);
@@ -87,5 +90,5 @@ export function usePreview(canPreview: (n: Node) => boolean) {
 
   const close = useCallback(() => { want.current = ''; setTarget(null); }, []);
 
-  return { target, index, total: items.length, items, open, nav, close, original };
+  return { target, index, total: items.length, items, dir, open, nav, close, original };
 }

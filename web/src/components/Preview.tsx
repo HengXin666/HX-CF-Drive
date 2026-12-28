@@ -18,8 +18,8 @@ export type { PreviewTarget };
 /** 键盘切换时不抢输入框和媒体控件自己的方向键 */
 const ownsArrows = (el: EventTarget) => (el as HTMLElement).closest?.('input, textarea, select, video, audio, [role=menu], [role=slider], [role=radio]');
 
-export function Preview({ target, pos, onNav, onClose, onDownload, onOriginal }: {
-  target: PreviewTarget | null; pos?: { index: number; total: number }; onNav?: (d: number) => void;
+export function Preview({ target, pos, siblings, onNav, onClose, onDownload, onOriginal }: {
+  target: PreviewTarget | null; pos?: { index: number; total: number }; siblings?: Node[]; onNav?: (d: number) => void;
   onClose: () => void; onDownload: (n: Node) => void; onOriginal?: (n: Node) => void;
 }) {
   const kind = target ? kindOf(target.node) : 'other';
@@ -87,7 +87,7 @@ export function Preview({ target, pos, onNav, onClose, onDownload, onOriginal }:
           ) : kind === 'image' ? (
             <ZoomImage src={src!} alt={target.node.name} onSwipe={multi ? onNav : undefined} onError={() => setBroken(target.node.id)} />
           ) : kind === 'video' ? (
-            <MediaView key={url} node={target.node} src={src!} video />
+            <MediaView key={url} node={target.node} src={src!} video siblings={siblings} />
           ) : kind === 'audio' ? (
             <MediaView key={url} node={target.node} src={src!} video={false} />
           ) : kind === 'markdown' ? (

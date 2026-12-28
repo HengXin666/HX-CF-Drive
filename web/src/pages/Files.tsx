@@ -628,7 +628,7 @@ export function Files({ path, go, isAdmin }: { path: string; go: (p: string) => 
         {used.rename && <RenameDialog nodes={renaming} onClose={() => setRenaming(null)} onDone={() => { clearSel.current?.(); changed(); }} />}
         {used.settings && <UploadSettings open={settings} onClose={() => { setSettings(false); setRows((r) => r.map((x) => ({ ...x }))); }} />}
         {used.link && <LinkDialog nodes={linking} onClose={() => setLinking(null)} />}
-        {used.preview && <Preview target={preview} pos={{ index: pv.index, total: pv.total }} onNav={pv.nav} onClose={pv.close} onDownload={(n) => void save(n)} onOriginal={(n) => void pv.original(n)} />}
+        {used.preview && <Preview target={preview} pos={{ index: pv.index, total: pv.total }} siblings={pv.dir} onNav={pv.nav} onClose={pv.close} onDownload={(n) => void save(n)} onOriginal={(n) => void pv.original(n)} />}
       </Suspense>
       <UploadQueue />
     </Page>
