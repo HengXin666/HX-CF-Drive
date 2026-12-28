@@ -5,6 +5,7 @@ import { Button, cn, Dialog, DialogContent, DialogHeader, DialogTitle } from '..
 import { Icon } from './Icon';
 import { useDemoSrc } from '../demo/media';
 import type { PreviewTarget } from './preview/usePreview';
+import { ZoomImage } from './preview/ZoomImage';
 
 export type { PreviewTarget };
 
@@ -78,7 +79,7 @@ export function Preview({ target, pos, onNav, onClose, onDownload, onOriginal }:
           {target && (!url ? (
             <div className="grid h-[40vh] place-items-center text-sm text-muted-foreground"><span className="flex items-center gap-2"><Icon name="spinner" className="size-5 animate-spin" />{target.reduced ? '加载预览图…' : '加载中…'}</span></div>
           ) : mime.startsWith('image/') ? (
-            <img src={src} alt={target.node.name} className="max-h-[72vh] w-full rounded-lg object-contain" />
+            src ? <ZoomImage src={src} alt={target.node.name} onSwipe={multi ? onNav : undefined} /> : null
           ) : mime.startsWith('video/') ? (
             <video key={url} src={src} controls autoPlay className="max-h-[72vh] w-full rounded-lg bg-black" />
           ) : mime.startsWith('audio/') ? (

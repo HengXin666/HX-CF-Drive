@@ -5,7 +5,7 @@ import {
   Moon, Music, MoreHorizontal, Pencil, Plus, RefreshCw, RotateCcw, Search, Send, Server, Settings, Share2, ShieldCheck,
   Sun, Trash2, Upload, X, Info, Rocket, HardDrive, LoaderCircle, FolderUp, ClipboardPaste, SlidersHorizontal, LayoutGrid, List, ListFilter, Clock, Globe, Star, StarOff,
   History, Sparkles, Wrench, Zap, GitCommitHorizontal, Tag,
-  EyeOff, Terminal, Play, ChevronLeft,
+  EyeOff, Terminal, Play, ChevronLeft, ZoomIn, ZoomOut,
 } from 'lucide-react';
 
 export const ICON = {
@@ -33,6 +33,8 @@ export const ICON = {
   home: House,
   chevron: ChevronRight,
   prev: ChevronLeft,
+  zoomIn: ZoomIn,
+  zoomOut: ZoomOut,
   back: ArrowLeft,
   refresh: RefreshCw,
   eye: Eye,
