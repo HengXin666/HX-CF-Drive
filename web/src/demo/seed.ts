@@ -1,6 +1,8 @@
 // 预置示例数据: 几层目录, 代码生成的图片 (SVG + Canvas), 文本, 提示音, 大文件占位, 回收站, 分享, 后台
 import { type DNode, type Meta, now, putData, save, sha256Hex, state } from './db';
 import { insert, mkdirp, resolvePath, ROOT, trash } from './tree';
+import { makeDerived } from '../lib/derive';
+import { attachBlob, storeBlob } from './derived';
 
 const DAY = 86400_000;
 
@@ -82,6 +84,43 @@ const chart = (g: CanvasRenderingContext2D, w: number, h: number) => {
   });
   g.strokeStyle = '#444c56';
   g.beginPath(); g.moveTo(80, h - 80); g.lineTo(w - 48, h - 80); g.stroke();
+};
+
+// 大照片 (#42): 渐变加噪点, PNG 压不小 (约 10 MB), 用来对比缩略图 / 预览图和原图
+const bigPhoto = (g: CanvasRenderingContext2D, w: number, h: number) => {
+  const sky = g.createLinearGradient(0, 0, 0, h);
+  sky.addColorStop(0, '#1b3a5c');
+  sky.addColorStop(0.6, '#e08a5a');
+  sky.addColorStop(1, '#2b1d2e');
+  g.fillStyle = sky;
+  g.fillRect(0, 0, w, h);
+  g.fillStyle = 'rgba(255,220,170,.85)';
+  g.beginPath(); g.arc(w * 0.7, h * 0.45, h * 0.12, 0, Math.PI * 2); g.fill();
+  const img = g.getImageData(0, 0, w, h);
+  const d = img.data;
+  let x = 0x9e3779b9;
+  for (let i = 0; i < d.length; i += 4) {
+    x ^= x << 13; x ^= x >>> 17; x ^= x << 5;
+    const n = ((x >>> 0) % 81) - 40;
+    d[i] += n; d[i + 1] += n; d[i + 2] += n;
+  }
+  g.putImageData(img, 0, 0);
+};
+
+// 视频封面 (#42): 演示的视频只有元数据, 用一张画出来的 "第 10% 帧" 当它的截帧缩略图
+const videoFrame = (g: CanvasRenderingContext2D, w: number, h: number) => {
+  const bg = g.createLinearGradient(0, 0, w, h);
+  bg.addColorStop(0, '#0f2027');
+  bg.addColorStop(1, '#2c5364');
+  g.fillStyle = bg;
+  g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 9; i++) {
+    g.fillStyle = `hsl(${170 + i * 12} 60% ${30 + i * 4}%)`;
+    g.fillRect(i * (w / 9), h * (0.55 - (i % 3) * 0.08), w / 9 - 6, h);
+  }
+  g.fillStyle = 'rgba(230,237,243,.9)';
+  g.font = '600 56px system-ui, sans-serif';
+  g.fillText('00:00:12', 48, 96);
 };
 
 // 2 秒和弦, 16 位单声道 PCM WAV
@@ -172,7 +211,7 @@ export async function seed(): Promise<void> {
   };
   const text = (s: string, mime: string) => new Blob([s], { type: mime });
 
-  for (const [d, days] of [['/文档', 21], ['/文档/笔记', 12], ['/图片', 18], ['/图片/2026', 9], ['/音频', 8], ['/软件', 15], ['/备份', 30]] as const) age(mkdirp(d), days);
+  for (const [d, days] of [['/文档', 21], ['/文档/笔记', 12], ['/图片', 18], ['/图片/2026', 9], ['/音频', 8], ['/视频', 2], ['/软件', 15], ['/备份', 30]] as const) age(mkdirp(d), days);
   await file('/', 'README.md', text(README, 'text/markdown'), 'text/markdown', 1);
   await file('/文档', '更新日志.txt', text(CHANGELOG, 'text/plain'), 'text/plain', 3);
   await file('/文档', '接口示例.json', text(API_JSON, 'application/json'), 'application/json', 5);
@@ -182,6 +221,19 @@ export async function seed(): Promise<void> {
   await file('/图片/2026', '几何拼贴.png', await canvasPng(geometry), 'image/png', 2);
   await file('/图片', '上传量图表.png', await canvasPng(chart, 1200, 700), 'image/png', 1);
   await file('/音频', '提示音.wav', wav(), 'audio/wav', 6);
+  // 带缩略图 / 预览图的大图和视频 (#42), 派生件用网页端同一套代码生成; 生成失败不影响其余种子数据
+  try {
+    const photo = await canvasPng(bigPhoto, 2400, 1600);
+    const big = await file('/图片', '大图-晚霞.png', photo, 'image/png', 1);
+    const pd = await makeDerived(photo, 1);
+    if (pd.thumb) attachBlob(big, 'thumb', await storeBlob(pd.thumb, pd.thumb.type));
+    if (pd.preview) attachBlob(big, 'preview', await storeBlob(pd.preview, pd.preview.type));
+    const clip = await file('/视频', '海边延时.mp4', { virtual: 186_413_056 }, 'video/mp4', 2);
+    const vd = await makeDerived(await canvasPng(videoFrame, 1280, 720), 0);
+    if (vd.thumb) attachBlob(clip, 'thumb', await storeBlob(vd.thumb, vd.thumb.type));
+  } catch (e) {
+    console.warn('演示缩略图生成失败', e);
+  }
   await file('/软件', 'ubuntu-24.04-desktop-amd64.iso', { virtual: 6_114_656_256 }, 'application/x-iso9660-image', 15);
   await file('/备份', '相册备份-2025.tar.zst', { virtual: 3_651_272_704 }, 'application/zstd', 30);
 

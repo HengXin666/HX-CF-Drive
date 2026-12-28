@@ -1,8 +1,8 @@
-// 网格 / 画廊视图 (#22): 图片显示原图, 复用 #20 的开关, 大小上限和缓存 (ImageCell), 不做缩略图
+// 网格 / 画廊视图 (#22): 有缩略图 (#42) 就显示缩略图 (视频也是), 否则复用 #20 的开关, 大小上限和缓存显示原图
 import type { MouseEvent, ReactNode } from 'react';
 import { fileIcon } from '../icons';
 import { fmtSize, type Node } from '../lib/api';
-import { type ImgPrefs, wantsPreview } from '../lib/imgcache';
+import { cellImage, type ImgPrefs } from '../lib/imgcache';
 import { cn } from '../ui';
 import { Icon } from './Icon';
 import { ImageCell } from './ImageCell';
@@ -32,7 +32,7 @@ export function Grid({ rows, img, selected, onToggle, onOpen, onContextMenu, loa
             onContextMenu={(e) => onContextMenu(n, e)}
           >
             <div className="grid aspect-square place-items-center bg-muted/30">
-              {wantsPreview(n, img) ? <ImageCell node={n} fallback={icon} className="size-full rounded-none border-0" /> : icon}
+              {cellImage(n, img) ? <ImageCell node={n} thumb={cellImage(n, img) === 'thumb'} fallback={icon} className="size-full rounded-none border-0" /> : icon}
             </div>
             <div className="grid gap-0.5 px-2.5 py-2">
               <span className="truncate text-sm" title={n.name}>{n.name}</span>

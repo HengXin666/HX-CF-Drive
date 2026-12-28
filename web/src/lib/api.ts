@@ -16,6 +16,9 @@ export interface Node {
   version?: string | null;
   /** 到期时间 (毫秒, #22 TTL); 过了访问返回 410 */
   expiresAt?: number | null;
+  /** 有缩略图 / 预览图 (#42), 读内容时带 ?v=thumb / ?v=preview */
+  thumb?: boolean;
+  preview?: boolean;
 }
 
 const KEY = 'hxd_token';

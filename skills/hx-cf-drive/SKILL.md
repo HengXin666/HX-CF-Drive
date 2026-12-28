@@ -33,6 +33,8 @@ node scripts/hxd.mjs share /a.zip [密码] [天数]
 
 输出是 JSON, 方便解析。
 
+`put` 图片或视频时, 若 PATH 里有 `ffmpeg`, 上传完成后会生成缩略图 (长边 320, 视频截 10% 处一帧) 和大于 8 MB 图片的预览图 (长边 2560), 挂到 `POST /api/v1/files/:id/derived`, 输出里多一个 `derived`; 没有 ffmpeg 或生成失败时静默跳过, 不影响上传。`HXD_THUMBS=0` 关闭。
+
 ## 直接调用 REST
 
 认证: `Authorization: Bearer $TOKEN`。错误统一 `{"error":"..."}`。**429 和 503 必须读 `Retry-After` 秒数后重试**, 不要立刻重放。

@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // HX-CF-Drive 命令行: 无依赖, Node 18+。环境变量 HXD_BASE, HXD_TOKEN
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createReadStream, createWriteStream, statSync } from 'node:fs';
+import { createReadStream, createWriteStream, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { basename } from 'node:path';
+import { tmpdir } from 'node:os';
+import { basename, extname, join } from 'node:path';
 
 const BASE = (process.env.HXD_BASE ?? '').replace(/\/$/, '');
 const TOKEN = process.env.HXD_TOKEN ?? '';
@@ -12,11 +14,11 @@ const H = { Authorization: `Bearer ${TOKEN}`, "User-Agent": "hxd/1" };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // 带 429/503 退避的请求
-async function req(method, path, body, raw) {
+async function req(method, path, body, raw, rawType) {
   for (let tries = 0; ; tries++) {
     const r = await fetch(BASE + path, {
       method,
-      headers: raw ? H : { ...H, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+      headers: raw ? { ...H, ...(rawType ? { 'Content-Type': rawType } : {}) } : { ...H, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       body: raw ?? (body === undefined ? undefined : JSON.stringify(body)),
       duplex: raw ? 'half' : undefined,
     });
@@ -68,6 +70,64 @@ async function put(file, dir = '/') {
   return req('POST', '/api/v1/uploads/commit', { ticket: init.ticket, receipts: receipts.filter(Boolean), folds: folds.filter(Boolean) });
 }
 
+// ---------- 缩略图与预览图 (#42): 有 ffmpeg 就生成, 没有静默跳过, 任何失败都不影响上传 ----------
+const IMAGE_EXT = /^\.(jpe?g|png|webp|bmp|tiff?|heic|heif|avif)$/i;
+const VIDEO_EXT = /^\.(mp4|m4v|mov|mkv|webm|avi|wmv|flv|ts)$/i;
+const PREVIEW_MIN = 8 * 1024 * 1024;
+const DERIVED_MAX = 2 * 1024 * 1024;
+
+const hasFfmpeg = () => spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status === 0;
+
+/** 视频时长 (秒), 从 ffmpeg -i 的输出里取 */
+function duration(file) {
+  const m = /Duration: (\d+):(\d+):([\d.]+)/.exec(spawnSync('ffmpeg', ['-hide_banner', '-i', file], { encoding: 'utf8' }).stderr ?? '');
+  return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : 0;
+}
+
+/** 缩到长边 edge 以内 (不放大) 截一帧; 先出 WebP, ffmpeg 没编 libwebp 时退回 JPEG。返回 [文件, 类型] 或 null */
+function frame(file, edge, q, dir, tag, seek) {
+  const vf = `scale=w='min(${edge},iw)':h='min(${edge},ih)':force_original_aspect_ratio=decrease`;
+  const pre = seek ? ['-ss', String(seek)] : [];
+  for (const [ext, type, codec] of [['webp', 'image/webp', ['-c:v', 'libwebp', '-quality', String(q)]], ['jpg', 'image/jpeg', ['-q:v', '3']]]) {
+    const out = join(dir, `${tag}.${ext}`);
+    const r = spawnSync('ffmpeg', ['-v', 'error', '-y', ...pre, '-i', file, '-frames:v', '1', '-vf', vf, ...codec, out], { stdio: 'ignore' });
+    if (r.status === 0 && statSync(out, { throwIfNoEntry: false })?.size) return [out, type];
+  }
+  return null;
+}
+
+async function derive(file, node) {
+  const ext = extname(file);
+  const image = IMAGE_EXT.test(ext);
+  if (process.env.HXD_THUMBS === '0' || !node?.id || (!image && !VIDEO_EXT.test(ext)) || !hasFfmpeg()) return [];
+  const dir = mkdtempSync(join(tmpdir(), 'hxd-'));
+  const done = [];
+  try {
+    const jobs = image
+      ? [['thumb', 320, 80, 0], ...(statSync(file).size > PREVIEW_MIN ? [['preview', 2560, 82, 0]] : [])]
+      : [['thumb', 320, 80, duration(file) * 0.1]];
+    for (const [v, edge, q, seek] of jobs) {
+      let got = frame(file, edge, q, dir, v, seek);
+      // 预览图超过上限时降质量再试一次 (同网页端)
+      if (got && v === 'preview' && statSync(got[0]).size > DERIVED_MAX) got = frame(file, edge, 60, dir, v, seek);
+      if (!got || statSync(got[0]).size > DERIVED_MAX) continue;
+      await req('POST', `/api/v1/files/${encodeURIComponent(node.id)}/derived?v=${v}`, undefined, readFileSync(got[0]), got[1]);
+      done.push(v);
+    }
+  } catch (e) {
+    process.stderr.write(`缩略图跳过: ${e.message}\n`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  return done;
+}
+
+async function putWithDerived(file, dir) {
+  const r = await put(file, dir);
+  const derived = await derive(file, r.node);
+  return derived.length ? { ...r, derived } : r;
+}
+
 async function get(path, out) {
   const { node } = await req('GET', `/api/v1/fs/stat?path=${encodeURIComponent(path)}`);
   const ws = createWriteStream(out ?? node.name);
@@ -94,7 +154,7 @@ const run = {
   search: () => req('GET', `/api/v1/fs/search?q=${enc(a)}`),
   link: () => req('POST', '/api/v1/fs/link', { path: a, expiresIn: Number(b ?? 0) }),
   share: () => req('POST', '/api/v1/shares', { path: a, password: b || undefined, expiresIn: c ? Number(c) * 86400 : undefined }),
-  put: () => put(a, b),
+  put: () => putWithDerived(a, b),
   get: () => get(a, b),
 };
 

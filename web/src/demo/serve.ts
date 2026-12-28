@@ -50,6 +50,16 @@ export async function serveNode(n: DNode, req: Request, download: boolean): Prom
   return new Response(req.method === 'HEAD' ? null : data, { status: 200, headers: { ...headers, 'Content-Length': String(size) } });
 }
 
+/** ?v=thumb / ?v=preview (#42): 服务派生件, 没有时 404 */
+export function serveVariant(n: DNode, v: string, req: Request, download: boolean): Promise<Response> {
+  const id = v === 'thumb' ? n.thumbBlobId : n.previewBlobId;
+  if (!id || !state().blobs[id]) throw new HttpError(404, `no ${v}`);
+  const mime = state().blobs[id].mime ?? 'image/webp';
+  return serveNode({ ...n, blobId: id, mime, name: `${n.name}.${v}.${mime === 'image/jpeg' ? 'jpg' : 'webp'}` }, req, download);
+}
+
+export const variantOf = (v: string | null) => (v === 'thumb' || v === 'preview' ? v : null);
+
 /** /f/:id 或 /f/:id/:name */
 export async function servePublicFile(rest: string, url: URL, req: Request): Promise<Response> {
   const id = rest.split('/')[0];
@@ -58,6 +68,8 @@ export async function servePublicFile(rest: string, url: URL, req: Request): Pro
   if (!ok) throw new HttpError(403, 'bad or expired signature');
   const n = getNode(id);
   if (!n) throw new HttpError(404, 'not found');
+  const v = variantOf(url.searchParams.get('v'));
+  if (v) return serveVariant(n, v, req, url.searchParams.get('download') === '1');
   return serveNode(n, req, url.searchParams.get('download') === '1');
 }
 

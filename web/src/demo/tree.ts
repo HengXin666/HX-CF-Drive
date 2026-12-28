@@ -10,7 +10,11 @@ export class HttpError extends Error {
 export const ROOT = 'root';
 
 export function publicNode(n: DNode) {
-  return { id: n.id, name: n.name, kind: n.kind, size: n.size, mime: n.mime, parentId: n.parentId, createdAt: n.createdAt, updatedAt: n.updatedAt, expiresAt: n.expiresAt ?? null };
+  return {
+    id: n.id, name: n.name, kind: n.kind, size: n.size, mime: n.mime, parentId: n.parentId, createdAt: n.createdAt, updatedAt: n.updatedAt, expiresAt: n.expiresAt ?? null,
+    ...(n.thumbBlobId ? { thumb: true } : {}),
+    ...(n.previewBlobId ? { preview: true } : {}),
+  };
 }
 
 export function getNode(id: string): DNode | null {
@@ -52,7 +56,8 @@ export function insert(n: Omit<DNode, 'id' | 'createdAt' | 'updatedAt' | 'delete
   const t = now();
   const node: DNode = { ...n, id: newId(), createdAt: t, updatedAt: t, deletedAt: null };
   state().nodes[node.id] = node;
-  if (node.blobId) state().blobs[node.blobId].refs++;
+  // 主数据块和派生件 (#42) 各加一次引用
+  for (const b of [node.blobId, node.thumbBlobId, node.previewBlobId]) if (b) state().blobs[b].refs++;
   return node;
 }
 
@@ -96,7 +101,7 @@ export function move(id: string, toId: string, name: string, overwrite: boolean)
 export function copy(src: DNode, pid: string, name: string): DNode {
   claimName(pid, name, false);
   const walk = (n: DNode, p: string, nm: string): DNode => {
-    const c = insert({ parentId: p, name: nm, kind: n.kind, size: n.size, mime: n.mime, blobId: n.blobId });
+    const c = insert({ parentId: p, name: nm, kind: n.kind, size: n.size, mime: n.mime, blobId: n.blobId, thumbBlobId: n.thumbBlobId, previewBlobId: n.previewBlobId });
     if (n.kind === 'dir') for (const ch of children(n.id)) walk(ch, c.id, ch.name);
     return c;
   };
@@ -170,7 +175,7 @@ export async function maintenance(keepMs = 7 * 86400_000): Promise<Record<string
   for (const n of Object.values(s.nodes)) if (n.expiresAt && n.expiresAt < now() && n.deletedAt === null && getNode(n.id)) trash(n.id);
   for (const n of Object.values(s.nodes)) {
     if (n.deletedAt !== null && n.deletedAt < cut) {
-      if (n.blobId && s.blobs[n.blobId]) s.blobs[n.blobId].refs--;
+      for (const b of [n.blobId, n.thumbBlobId, n.previewBlobId]) if (b && s.blobs[b]) s.blobs[b].refs--;
       delete s.nodes[n.id];
       out.nodes++;
     }

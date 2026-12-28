@@ -8,6 +8,7 @@ import { tokenAlive } from '../lib/auth';
 import { getNodeCached, listChildren, type NodeRow, publicNode, resolvePath } from '../lib/tree';
 import { HttpError, sha256Hex } from '../lib/util';
 import { serveNode } from '../services/serve';
+import { serveVariant, variantOf } from '../services/derived';
 import { dirPage, errorPage, filePage, passwordPage, wantsHtml } from './sharePage';
 
 export const pub = new Hono<AppEnv>();
@@ -35,6 +36,16 @@ pub.on(['GET', 'HEAD'], ['/f/:id', '/f/:id/:name'], async (c) => {
   const node = await cachedNode(c.env, id);
   // 有过期时间且带着当前版本 v 的链接: 按剩余有效期 (最多 1 小时) 让浏览器缓存, 重复打开同一预览不再回源
   const left = exp - Math.floor(Date.now() / 1000);
+  // ?v=thumb / ?v=preview: 派生件 (#42) 是原文件的缩小版, 同一个签名就能读; 限时链接按剩余有效期 (≤ 1 小时) 缓存
+  const variant = variantOf(c.req.query('v'));
+  if (variant) {
+    return serveVariant(c.env, node, variant, c.req.raw, {
+      edgeCache: exp === 0,
+      cacheControl: exp > 0 && left > 0 ? `private, max-age=${Math.min(left, 3600)}` : undefined,
+      download: c.req.query('download') === '1',
+      waitUntil: (p) => c.executionCtx.waitUntil(p),
+    });
+  }
   const fresh = exp > 0 && left > 0 && !!node.blob_id && c.req.query('v') === node.blob_id;
   return serveNode(c.env, node, c.req.raw, {
     edgeCache: exp === 0,

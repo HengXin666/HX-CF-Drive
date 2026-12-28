@@ -5,6 +5,7 @@ import { Button, Progress } from '../ui';
 import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react';
 import { ApiError, fmtSize, type Node } from '../lib/api';
 import { compressImage, getPrefs } from '../lib/compress';
+import { attachDerived } from '../lib/derive';
 import { type Progress as P, uploadFile, type UploadOpts } from '../lib/transfer';
 
 export interface Item { id: number; file: File; dir: string; p: P; opts?: UploadOpts; error?: string; conflict?: boolean; node?: Node; prepared?: boolean; note?: string }
@@ -74,7 +75,12 @@ function pump() {
         phase = p.phase;
       }, it.opts);
     }).then((node) => {
-      if (node) { patch(cur.id, { node }); handlers.onUploaded?.(node, cur.dir); }
+      if (!node) return;
+      patch(cur.id, { node });
+      handlers.onUploaded?.(node, cur.dir);
+      // 后台生成并挂上缩略图 / 预览图 (#42); 不占上传并发槽, 失败不影响上传结果
+      const it = cur;
+      void attachDerived(it.file, node).then((n) => { if (n) { patch(it.id, { node: n }); handlers.onUploaded?.(n, it.dir); } });
     }, (e) => {
       const conflict = e instanceof ApiError && e.status === 409;
       patch(cur.id, { p: { phase: 'error', ratio: 0 }, conflict, error: conflict ? '已有同名文件' : (e as Error).message });
