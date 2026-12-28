@@ -1,29 +1,25 @@
-<div align="center">
+<p align="center"><img src="docs/assets/hero.svg" width="100%" alt="HX-CF-Drive: 全部跑在 Cloudflare 上的网盘网关, 看板娘把大文件裁成等长分片, 交给绕着她转的 Bot 送进 Telegram 频道"></p>
 
-<img src="web/public/icon-192.png" width="96" alt="HX-CF-Drive">
-
-<h1>HX-CF-Drive</h1>
-
-<p><b>全部跑在 Cloudflare 上的网盘网关, 把 Telegram 私有频道当作块存储。</b></p>
-
-<p>目录树放在 D1, 文件切成 19 MiB 分片存进 Telegram, 不使用 R2 和 Durable Object。<br>对外提供 REST API, WebDAV, 签名直链, 分享链接, 以及给 AI Agent 用的 Skill 和命令行。</p>
-
-<p>
-<a href="https://github.com/HengXin666/HX-CF-Drive/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/github/license/HengXin666/HX-CF-Drive?style=flat-square&color=7c8cff"></a>
+<p align="center">
+<a href="https://github.com/HengXin666/HX-CF-Drive/actions/workflows/deploy.yml"><img alt="Deploy" src="https://img.shields.io/github/actions/workflow/status/HengXin666/HX-CF-Drive/deploy.yml?branch=main&style=flat-square&label=deploy&color=f38020"></a>
+<a href="https://github.com/HengXin666/HX-CF-Drive/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/github/license/HengXin666/HX-CF-Drive?style=flat-square&color=ff88ff"></a>
 <a href="https://workers.cloudflare.com/"><img alt="Cloudflare Workers" src="https://img.shields.io/badge/Cloudflare-Workers-F38020?style=flat-square&logo=cloudflareworkers&logoColor=white"></a>
-<a href="https://developers.cloudflare.com/d1/"><img alt="Cloudflare D1" src="https://img.shields.io/badge/Cloudflare-D1-F38020?style=flat-square&logo=cloudflare&logoColor=white"></a>
 <a href="https://core.telegram.org/bots/api"><img alt="Telegram Bot API" src="https://img.shields.io/badge/Telegram-Bot%20API-2AABEE?style=flat-square&logo=telegram&logoColor=white"></a>
-<a href="https://www.typescriptlang.org/"><img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript&logoColor=white"></a>
-<a href="https://react.dev/"><img alt="React" src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black"></a>
-<a href="https://hono.dev/"><img alt="Hono" src="https://img.shields.io/badge/Hono-4-E36002?style=flat-square&logo=hono&logoColor=white"></a>
+<a href="docs/QUOTA.md"><img alt="chunk 阶段 D1 读写 0 行" src="https://img.shields.io/badge/chunk%20%E9%98%B6%E6%AE%B5%20D1-0%20%E8%A1%8C-2aabee?style=flat-square"></a>
+<a href="docs/BENCHMARK.md"><img alt="CPU p99 在 10 ms 内" src="https://img.shields.io/badge/CPU%20p99-%E2%89%A4%2010%20ms-ff88ff?style=flat-square"></a>
 </p>
 
-<p>
+<p align="center"><b>全部跑在 Cloudflare 上的网盘网关, 把 Telegram 私有频道当作块存储。</b><br>
+目录树放在 D1, 文件切成 19 MiB 分片存进 Telegram, 不使用 R2 和 Durable Object。<br>对外提供 REST API, WebDAV, 签名直链, 分享链接, 以及给 AI Agent 用的 Skill 和命令行。</p>
+
+<p align="center"><img src="docs/assets/flow.svg" width="100%" alt="上传数据流: 浏览器先算 sha256, init 只读查重, chunk 直通 Telegram 且 D1 零读写, 每 256 片 fold, commit 一次批量写 D1"></p>
+
+<p align="center">
 <a href="https://hengxin666.github.io/HX-CF-Drive/"><img alt="在线演示 (纯前端)" src="https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E6%BC%94%E7%A4%BA-%E7%BA%AF%E5%89%8D%E7%AB%AF-7c8cff?style=for-the-badge&logo=githubpages&logoColor=white"></a><br>
 <a href="https://hengxin666.github.io/HX-CF-Drive/"><b>在线演示 (纯前端)</b></a>: 接口在浏览器内模拟, 数据只存在你的浏览器里, 不连接任何后端或 Telegram
 </p>
 
-<p>
+<p align="center">
 <a href="#-快速开始">快速开始</a> |
 <a href="docs/DEPLOY.md">部署指南</a> |
 <a href="docs/INTEGRATION.md">接入文档</a> |
@@ -31,29 +27,29 @@
 <a href="docs/COMPARISON.md">方案对比</a>
 </p>
 
-</div>
-
 ---
 
-## ✨ 特性
+## 🧩 它是怎么工作的
 
-<p align="center"><img src="docs/assets/features.svg" width="100%" alt="HX-CF-Drive 特性"></p>
+文件内容切片进 Telegram, 目录树进 D1, Worker 只做转发与签名:
 
-v0.2 的目标只有两个: Cloudflare 各项额度尽量少用, Worker CPU 尽量低。具体做法:
+1. **算哈希**: 浏览器或 `hxd` 先在本地算 sha256, init 只读查重, 命中就秒传。
+2. **直通分片**: 每片 19 MiB 的请求体流式直通 Telegram `sendDocument`, D1 零读写, 进度由客户端保存的签名回执表示。
+3. **聚合回执**: 每凑满 256 片 fold 成一个聚合回执, commit 时验签很快。
+4. **一次落库**: commit 一次批量写 blob 与 node (约 6 行), 读文件只读 1 行清单。
+5. **拼片下载**: 按 Range 在子请求预算内拼接分片, 超出回 206 让客户端续拉。
 
-- **上传无状态**: 分片阶段 D1 零读写, 请求体流式直通 Telegram, 整个文件只在 commit 时批量写一次。
-- **读文件只读 1 行**: 分片清单整体存成一行 JSON, 清单, file_path, 节点都缓存在 isolate 内存, 热文件 D1 零读。
-- **不用 Durable Object**: Bot 冷却放内存, TG 429 原样回给客户端按 Retry-After 重试, 下次自动换 Bot。
-- **不写流水账**: 去掉审计日志, 分享计数, 令牌最后使用时间等每次操作都要写的行。
-- **CPU 很低**: 下载由 FixedLengthStream 原生搬运, 上传不再 `arrayBuffer()`, 服务端不算哈希。
-- **静态前端不进 Worker**: 由 Assets 直接返回, 不计 Workers 请求数。
+### 🧭 架构
 
-> [!NOTE]
-> 文中 D1 行数来自本地实测 (`wrangler dev` + 模拟 Telegram), CPU 时间来自线上实测。详见 [docs/QUOTA.md](docs/QUOTA.md)。
+<p align="center"><img src="docs/assets/architecture.svg" width="100%" alt="HX-CF-Drive 架构图: 客户端经 Assets 与 Worker, 元数据进 D1, 字节进 Telegram 频道池"></p>
 
-## 🧭 架构
+<p>
+<a href="https://www.typescriptlang.org/"><img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript&logoColor=white"></a>
+<a href="https://react.dev/"><img alt="React" src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black"></a>
+<a href="https://hono.dev/"><img alt="Hono" src="https://img.shields.io/badge/Hono-4-E36002?style=flat-square&logo=hono&logoColor=white"></a>
+<a href="https://developers.cloudflare.com/d1/"><img alt="Cloudflare D1" src="https://img.shields.io/badge/Cloudflare-D1-F38020?style=flat-square&logo=cloudflare&logoColor=white"></a>
+</p>
 
-<p align="center"><img src="docs/assets/architecture.svg" width="100%" alt="HX-CF-Drive 架构图"></p>
 
 - 请求先匹配 Assets 静态文件 (`run_worker_first = false`), 只有 `/api` `/dav` `/f` `/s` 才进 Worker。
 - Worker 用 Hono 挂载 REST, WebDAV, 签名直链和分享四组路由, 元数据读写走 D1, 文件内容走 Telegram Bot API。
@@ -91,7 +87,7 @@ docs/                        部署, 额度, 接入, Telegram 配置, 方案对�
 
 </details>
 
-## 📤 上传流程
+### 📤 上传流程
 
 <p align="center"><img src="docs/assets/upload-flow.svg" width="100%" alt="上传流程时序图"></p>
 
@@ -108,7 +104,7 @@ docs/                        部署, 额度, 接入, Telegram 配置, 方案对�
 - 大文件 (多于 256 片, 约 4.75 GiB) 每凑满一组 256 片就 fold 成一个聚合回执, commit 时验签很快; 清单按 256 片一段存进 `blob_parts`, 读取时按 Range 只加载用到的段。单文件不再受 D1 单行 2 MB 的限制。
 - 小文件也可以用 `POST /api/v1/upload` 一次性上传 (原始 body + `?name=`, 或 multipart 字段 file; 单个文件 ≤ 19 MiB), 适合 PicGo 和 ShareX。
 
-## 📥 下载流程
+### 📥 下载流程
 
 <p align="center"><img src="docs/assets/download-flow.svg" width="100%" alt="下载流程与子请求预算"></p>
 
@@ -118,6 +114,23 @@ docs/                        部署, 额度, 接入, Telegram 配置, 方案对�
 - Workers Paid 计划子请求上限 10,000, 调大 `SUBREQ_BUDGET` 即可一次拼更多片。
 - 断点续传: 服务端支持 Range 和 If-Range, aria2, IDM, `curl -C -` 都能续。网页端 (Chrome / Edge, 大于 400 MB 时用 File System Access 写本地文件) 每段失败自动重试 (指数退避, 最多 8 次); 最终失败或关掉页面后, 再点同一个文件的下载会接着写, 文件内容变了就从头开始。其他浏览器交给浏览器自带下载。
 
+## ✨ 特性
+
+<p align="center"><img src="docs/assets/features.svg" width="100%" alt="HX-CF-Drive 特性: 全在 Cloudflare 上, Telegram 当块存储, 无状态分片上传, Range 拼片下载, 多种接入方式, 为 AI Agent 准备"></p>
+
+<p align="center"><img src="docs/assets/metrics.svg" width="100%" alt="线上实测: CPU 中位数 1 到 6 ms, chunk 阶段 D1 0 行, 100 MiB 分片上传 424 Mbit/s, 上传 9.0 MB/s, 下载 25.5 MB/s"></p>
+
+v0.2 的目标只有两个: Cloudflare 各项额度尽量少用, Worker CPU 尽量低。具体做法:
+
+- **上传无状态**: 分片阶段 D1 零读写, 请求体流式直通 Telegram, 整个文件只在 commit 时批量写一次。
+- **读文件只读 1 行**: 分片清单整体存成一行 JSON, 清单, file_path, 节点都缓存在 isolate 内存, 热文件 D1 零读。
+- **不用 Durable Object**: Bot 冷却放内存, TG 429 原样回给客户端按 Retry-After 重试, 下次自动换 Bot。
+- **不写流水账**: 去掉审计日志, 分享计数, 令牌最后使用时间等每次操作都要写的行。
+- **CPU 很低**: 下载由 FixedLengthStream 原生搬运, 上传不再 `arrayBuffer()`, 服务端不算哈希。
+- **静态前端不进 Worker**: 由 Assets 直接返回, 不计 Workers 请求数。
+
+> [!NOTE]
+> 文中 D1 行数来自本地实测 (`wrangler dev` + 模拟 Telegram), CPU 时间来自线上实测。详见 [docs/QUOTA.md](docs/QUOTA.md)。
 ## ⚖️ 与同类项目
 
 | | [CloudFlare-ImgBed](https://github.com/MarSeventh/CloudFlare-ImgBed) | [Teldrive](https://github.com/tgdrive/teldrive) | HX-CF-Drive |
@@ -153,6 +166,8 @@ node scripts/e2e.mjs             # 端到端冒烟
 ```
 
 ## 🖥️ 前端
+
+<img src="web/public/icon-192.png" width="72" align="right" alt="HX-CF-Drive 网页图标: 看板娘抱着一朵带闪电的云">
 
 `web/` 是 React + TypeScript 前端, UI 用 [HX-UI](https://github.com/HengXin666/HX-UI), 只用暗色主题, 侧栏可切换 5 套皮肤, 图标全部为 SVG (Iconify Solar)。
 
@@ -209,6 +224,12 @@ node scripts/e2e.mjs             # 端到端冒烟
 
 - [2026-11-25 第一轮实测](docs/history/benchmark-2026-11-25.md): 作者本机经代理测得, 吞吐受代理限制 (约 280 KB/s), CPU 和 D1 行数仍有效。
 
+## 📈 项目进展
+
+<p align="center"><img src="https://raw.githubusercontent.com/HengXin666/HX-CF-Drive/readme-stats/stats.svg" width="100%" alt="HX-CF-Drive 进展: 提交数, 合入的 PR, 净增代码行, 活跃天数, 以及从第一次提交到今天的净代码行折线与提交柱"></p>
+
+由 [`readme-stats`](.github/workflows/readme-stats.yml) 工作流从 git 历史重画, 推到 `readme-stats` 分支, 每次合入 main 与每周一更新。
+
 ## 📚 文档
 
 | 文档 | 内容 |
@@ -240,6 +261,19 @@ node scripts/e2e.mjs             # 端到端冒烟
 - 重要文件另存一份到别处 (rclone 经 WebDAV 同步即可)。
 - 多频道冗余写会让上传的 TG 调用和 manifest 翻倍, 目前不做。
 
+## 🗺️ 路线图
+
+- [x] 上传进度按字节平滑更新, 重试与排队阶段有提示 (#33)
+- [x] 视频, 音频直链在新标签页可直接播放 (#31)
+- [x] 分片上传卡住时看门狗中止并重试 (#41)
+- [x] 新建令牌后弹框展示明文, 令牌可再次查看复制 (#44, #48)
+- [x] 网页显示当前版本与更新记录 (#47)
+- [ ] 生产环境上传, 下载的 CPU 超限定位与优化 (#25)
+- [ ] 上传时本地生成视频缩略图与大图预览图 (#42)
+- [ ] 对标 ImgBed, Teldrive 等的功能缺口 (#22)
+- [ ] 挂载百度网盘等外部存储, 并持续同步到 TG (#21)
+- [ ] 图片处理, PWA, i18n, 阅读器, S3 等 (#24)
+
 ## 📝 更新记录
 
 网页侧栏的「更新记录」按版本列出每次改了什么, 旁边就是当前版本号; 部署了这个浏览器没看过的版本时会带个小点, 网页开着时有新部署也会提示刷新。
@@ -266,3 +300,18 @@ node scripts/e2e.mjs             # 端到端冒烟
 - 一次性上传 (`POST /api/v1/upload`) 一个请求做完全部步骤, CPU p50 5.4 ms、p99 7.4 ms, 一片 (19 MiB) 以内和文件大小无关。大于 64 KiB 的 multipart 表单原样直通 TG (一次一个文件), 和原始 body 一样不碰字节。原始 body 限一片 (19 MiB), 更大的回 413, 请用分片上传 (每请求 1~5 ms): 超过一片要在 Worker 里按片切字节, 约 1.2 ms/MB (95 MB 实测 112 ms)。WebDAV PUT 没法分片, 超过一片时同样约 1.2 ms/MB。MCP `upload` 限 1 MiB (见 [docs/BENCHMARK.md](docs/BENCHMARK.md) 与 #25)。
 
 </details>
+
+## 🤝 参与贡献
+
+- 先开 issue (Bug, 功能, 提问都有模板), 说清问题再动手。
+- 从 main 拉分支, 本地跑 `npm run typecheck`, `npm test` 与 `node scripts/e2e.mjs`。
+- 提交与 PR 标题用 `type(scope): 描述` (见 [`.github/commit-convention.yml`](.github/commit-convention.yml)); 本地启用钩子 `git config core.hooksPath .github/hooks`。squash 后的 PR 标题就是更新记录里的一行。
+- PR 正文写 `## Why` 和 `Closes #N`, CI 全绿后 squash 合入。
+- README 卡片 (头图, 特性, 数据流, 指标) 由 [`docs/assets/showcase.json`](docs/assets/showcase.json) 生成, 改卡片先改它再用 hx-readme-showcase 重新生成, 不手改生成的 SVG; 架构, 流程与实测图由 `docs/assets/src/*.py` 生成 (仓库根跑 `python3 docs/assets/src/arch.py` 等)。
+
+## 📄 许可
+
+[MIT](LICENSE) © 2026 HengXin666
+
+<p align="center"><img src="docs/assets/art/sticker.png" width="96" alt="看板娘贴纸: 举着载了一片文件分片的纸飞机"><br>
+<sub>看板娘把裁好的 19 MiB 分片放上纸飞机, 交给 Bot 们送进频道</sub></p>

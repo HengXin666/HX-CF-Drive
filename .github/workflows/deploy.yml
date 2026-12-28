@@ -5,7 +5,8 @@ name: Deploy
 on:
   push:
     branches: [main]
-    paths-ignore: ['docs/**', '**.md']
+    # README 卡片与进展卡的文件不影响 Worker, 改它们不部署
+    paths-ignore: ['docs/**', '**.md', '.github/readme-stats/**', '.github/workflows/readme-stats.yml']
   workflow_dispatch:
     inputs:
       setup_channel:

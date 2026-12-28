@@ -1,0 +1,158 @@
+{
+  "repo": "HengXin666/HX-CF-Drive",
+  "identity": {
+    "verb": "把大文件裁成等长分片, 交给绕着她转的 Bot 送进频道",
+    "pose_key": "slice-file-into-tiles-for-orbiting-bots",
+    "motif": "orbit",
+    "layout": "portrait",
+    "why": "网关与多端分发: 轨道做背景, Bot 池 x 频道池就是绕着网关转的几圈; 主色用 Cloudflare 橙, 副色是 Telegram 蓝"
+  },
+  "palette": {
+    "bg": "#120e0a",
+    "card": "#1b1510",
+    "line": "#33291f",
+    "fg": "#f8f1ea",
+    "mute": "#b6a796",
+    "a1": "#f38020",
+    "a2": "#2aabee",
+    "a3": "#ff88ff"
+  },
+  "sticker": "docs/assets/art/sticker.png",
+  "hero": {
+    "layout": "portrait",
+    "motif": "orbit",
+    "art": "docs/assets/art/hero-art.jpg",
+    "kicker": "WORKERS · D1 · TELEGRAM",
+    "title": "HX-CF-Drive",
+    "tagline": "全部跑在 Cloudflare 上的网盘网关, Telegram 私有频道当块存储",
+    "slogan": "19 MiB 分片 · 上传无状态 · 不用 R2 与 DO"
+  },
+  "metrics_label": "HX-CF-Drive 线上实测 (2026-11-29, Workers Free, 8 个 Bot, 4 个频道, GitHub Actions 机房直连)",
+  "metrics": [
+    {
+      "value": "1 ~ 6 ms",
+      "label": "每个请求 CPU 中位数, p99 在 10 ms 内"
+    },
+    {
+      "value": "0 行",
+      "label": "chunk 阶段 D1 读写 (wrangler dev 实测)"
+    },
+    {
+      "value": "424 Mbit/s",
+      "label": "100 MiB 分片上传, 6 路并发"
+    },
+    {
+      "value": "9.0 MB/s",
+      "label": "上传 40 MB, 单连接分片"
+    },
+    {
+      "value": "25.5 MB/s",
+      "label": "下载 40 MB, 平均"
+    }
+  ],
+  "metrics_sticker": false,
+  "flow": {
+    "label": "HX-CF-Drive 上传: 浏览器先算 sha256, init 查重, chunk 直通 Telegram, 每 256 片 fold, commit 一次写 D1",
+    "style": "pipeline",
+    "nodes": [
+      {
+        "title": "浏览器",
+        "sub": "sha256 · 签名回执"
+      },
+      {
+        "title": "init",
+        "sub": "只读查重, 命中即秒传"
+      },
+      {
+        "title": "chunk",
+        "sub": "D1 零读写 · sendDocument"
+      },
+      {
+        "title": "fold",
+        "sub": "每 256 片一个聚合回执"
+      },
+      {
+        "title": "commit",
+        "sub": "一次批量写约 6 行"
+      },
+      {
+        "title": "Telegram",
+        "sub": "Bot 池 x 频道池"
+      }
+    ]
+  },
+  "features": {
+    "label": "HX-CF-Drive 特性",
+    "cols": 3,
+    "items": [
+      {
+        "icon": "cloud",
+        "title": "全在 Cloudflare 上",
+        "sub": "Workers + D1 + Assets",
+        "points": [
+          "免费计划即可运行, 不用 R2 与 DO",
+          "静态前端由 Assets 直出, 不计请求"
+        ]
+      },
+      {
+        "icon": "layers",
+        "title": "Telegram 当块存储",
+        "sub": "Bot API, 19 MiB 分片",
+        "points": [
+          "分片写进私有频道, 加频道即扩容",
+          "Bot 池 x 频道池, 失效自动重绑"
+        ]
+      },
+      {
+        "icon": "upload",
+        "title": "无状态分片上传",
+        "sub": "init, chunk, commit",
+        "points": [
+          "chunk 阶段 D1 零读写, 流式直通",
+          "签名回执断点续传, sha256 秒传"
+        ]
+      },
+      {
+        "icon": "download",
+        "title": "Range 拼片下载",
+        "sub": "FixedLengthStream",
+        "points": [
+          "子请求预算内动态拼接多个分片",
+          "超出返回 206, 客户端自动续拉"
+        ]
+      },
+      {
+        "icon": "link",
+        "title": "多种接入方式",
+        "sub": "REST, WebDAV, MCP, 直链, 分享",
+        "points": [
+          "rclone, Infuse, Finder, RaiDrive",
+          "PicGo, ShareX, 受限 API 令牌"
+        ]
+      },
+      {
+        "icon": "terminal",
+        "title": "为 AI Agent 准备",
+        "sub": "/skill.md, /llms.txt",
+        "points": [
+          "开箱即用的 Agent Skill",
+          "零依赖命令行 hxd, 自动分片重试"
+        ]
+      }
+    ]
+  },
+  "stats": {
+    "exclude": [
+      "docs/assets/*",
+      "docs/bench/*",
+      "*package-lock.json",
+      "web/vendor/*",
+      "changelog/*"
+    ],
+    "sticker": "docs/assets/art/sticker.png",
+    "labels": {
+      "title": "HX-CF-Drive 进展",
+      "chart": "净代码行 (折线) 与提交 (柱), 时间轴从第一次提交到今天"
+    }
+  }
+}

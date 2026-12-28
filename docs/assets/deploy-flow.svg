@@ -1,9 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="484" viewBox="0 0 960 484" role="img" aria-label="GitHub Actions 部署流程">
 <title>GitHub Actions 部署流程</title>
-<style>text{font-family:-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;} .m{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Noto Sans Mono CJK SC', monospace;}</style>
+<style>text{font-family:-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;} .m{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Noto Sans Mono CJK SC', monospace;}path[stroke-dasharray]{animation:flow 1.4s linear infinite}@keyframes flow{from{stroke-dashoffset:18}}.sweep{animation:sweep 10s ease-in-out 1s infinite}@keyframes sweep{40%,100%{transform:translateX(2400px) skewX(-16deg)}}@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>
 <defs><marker id="aadbac7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#adbac7"/></marker><marker id="af38020" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#f38020"/></marker><marker id="a2aabee" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2aabee"/></marker><marker id="a7c8cff" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7c8cff"/></marker><marker id="a57ab5a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#57ab5a"/></marker><marker id="a768390" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#768390"/></marker>
 <linearGradient id="gOr" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#f38020"/><stop offset="1" stop-color="#f6a04d"/></linearGradient>
 <linearGradient id="gBl" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#2aabee"/><stop offset="1" stop-color="#7c8cff"/></linearGradient>
+<clipPath id="card"><rect width="960" height="484" rx="16"/></clipPath>
 </defs>
 <rect width="960" height="484" rx="16" fill="#22272e"/>
 <text x="32" y="44" font-size="20" fill="#e6edf3" text-anchor="start" font-weight="600">GitHub Actions 一键部署</text>
@@ -86,4 +87,5 @@
 <rect x="484" y="422" width="4" height="44" rx="2" fill="#2aabee"/>
 <text x="502" y="449" font-size="13.5" fill="#2aabee" text-anchor="start" font-weight="600">每日维护</text>
 <text x="574" y="449" font-size="13" fill="#adbac7" text-anchor="start">maintenance.yml 每天 19:00 UTC 调维护接口</text>
+<g clip-path="url(#card)"><rect class="sweep" x="-240" y="-40" width="140" height="564" fill="#fff" fill-opacity=".04" transform="skewX(-16)"/></g>
 </svg>
