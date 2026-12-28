@@ -86,9 +86,9 @@ export async function initUpload(env: Env, p: Principal, inp: InitInput): Promis
 }
 
 /** 进程内一次性上传用: 不签票据 (同一个请求里签了马上又验, 白花 HMAC + JSON + base64, 冷 isolate 上每样都要首次编译, #25) */
-type Prepared = { done: true; node: NodeRow } | { done: false; t: Ticket; chunkCount: number };
+type Prepared = { done: true; node: NodeRow } | { done: false; t: Ticket; chunkCount: number; existed: boolean };
 
-async function prepareUpload(env: Env, p: Principal, inp: InitInput): Promise<Prepared> {
+export async function prepareUpload(env: Env, p: Principal, inp: InitInput): Promise<Prepared> {
   if (!validName(inp.name)) throw new HttpError(400, 'invalid name');
   if (!Number.isInteger(inp.size) || inp.size < 0) throw new HttpError(400, 'invalid size');
   const parent = inp.parent ?? (await getNode(env, inp.parentId));
@@ -128,7 +128,7 @@ async function prepareUpload(env: Env, p: Principal, inp: InitInput): Promise<Pr
     ...(inp.mtime ? { m: inp.mtime } : {}),
     ...(inp.sha1 && /^[0-9a-f]{40}$/i.test(inp.sha1) ? { s1: inp.sha1.toLowerCase() } : {}),
   };
-  return { done: false, t, chunkCount: chunkCountOf(inp.size, chunkSize) };
+  return { done: false, t, chunkCount: chunkCountOf(inp.size, chunkSize), existed: !!existing };
 }
 
 /**
@@ -217,13 +217,23 @@ export async function sendChunk(env: Env, t: Ticket, idx: number, body: ChunkBod
   if (!Number.isInteger(idx) || idx < 0 || idx >= count) throw new HttpError(400, 'chunk index out of range');
   const want = expectedChunkSize(t.z, t.k, idx);
   if (len !== want) throw new HttpError(400, `chunk ${idx} must be ${want} bytes, got ${len}`);
+  const ref = await sendPiece(env, (chs) => chunkChannel(chs, t.c, idx), `${t.id}:${idx}`, `${t.id}.${String(idx).padStart(5, '0')}.bin`, body, want);
+  return { id: t.id, i: idx, ...ref };
+}
+
+/** 把恰好 len 字节发成一条 TG 消息, 返回清单项。chanOf 从活跃频道里选这一片的频道 (WebDAV 分块上传也用) */
+export async function sendPiece(
+  env: Env, chanOf: (channels: string[]) => string, botKey: string, filename: string, body: ChunkBody, len: number,
+): Promise<ChunkRef> {
   const bots = await usableBots(env);
   if (!bots.length) throw new HttpError(429, 'all bots cooling down', { 'Retry-After': '30' });
-  const bot = pickBot(bots, `${t.id}:${idx}`);
-  const chat = chunkChannel(await activeChannels(env), t.c, idx);
+  const bot = pickBot(bots, botKey);
+  const chs = await activeChannels(env);
+  if (!chs.length) throw new HttpError(503, 'no usable bot or channel', { 'Retry-After': '60' });
+  const chat = chanOf(chs);
   try {
-    const r = await sendChunkStream(bot, chat, body, want, `${t.id}.${String(idx).padStart(5, '0')}.bin`);
-    return { id: t.id, i: idx, c: chat, m: r.messageId, b: bot.id, f: r.fileId, s: want };
+    const r = await sendChunkStream(bot, chat, body, len, filename);
+    return { c: chat, m: r.messageId, b: bot.id, f: r.fileId, s: len };
   } catch (e) {
     return failSend(env, bots, bot, e);
   }
@@ -310,10 +320,13 @@ export async function commitUpload(env: Env, t: Ticket, receipts: string[], fold
 
 /** 进程内一次性上传: 回执是自己刚拿到的, 不用验签, 按顺序直接拼清单 */
 function commitRefs(env: Env, t: Ticket, rcs: Receipt[]): Promise<NodeRow> {
+  return commitChunkRefs(env, t, rcs.map((r) => ({ c: r.c, m: r.m, b: r.b, f: r.f, s: r.s })));
+}
+
+/** 按顺序排好的清单直接落库: 清单来自服务端自己 (进程内回执, WebDAV 分块上传的 upload_parts), 不用验签 */
+export function commitChunkRefs(env: Env, t: Ticket, refs: ChunkRef[]): Promise<NodeRow> {
   const texts: string[] = [];
-  for (let g = 0; g * PART_SIZE < rcs.length; g++) {
-    texts.push(JSON.stringify(rcs.slice(g * PART_SIZE, (g + 1) * PART_SIZE).map((r) => ({ c: r.c, m: r.m, b: r.b, f: r.f, s: r.s }))));
-  }
+  for (let g = 0; g * PART_SIZE < refs.length; g++) texts.push(JSON.stringify(refs.slice(g * PART_SIZE, (g + 1) * PART_SIZE)));
   return writeCommit(env, t, texts);
 }
 

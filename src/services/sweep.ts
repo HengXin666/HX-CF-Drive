@@ -24,6 +24,8 @@ import { now } from '../lib/util';
 
 /** 上传凭证有效期 24 小时 + 1 小时余量 */
 export const SAFE_AGE = 25 * 3600_000;
+/** WebDAV 分块上传 (#50) 的回执有效期: 必须小于 SAFE_AGE, 否则 MOVE 时那些片可能已被当成孤儿删掉 */
+export const PART_TTL = 24 * 3600_000;
 /** 每个频道每轮最多处理的 id 数, 防止一次扫太多 */
 const MAX_IDS_PER_ROUND = 20_000;
 /** purge 记录的 "删除后 blobs 的最小 MAX(rowid)" */

@@ -60,7 +60,7 @@ export function requireScope(scope?: 'read' | 'write' | 'admin' | 'stats') {
     if (!p) {
       const found = await resolvePrincipal(c.env, extractToken(c.req.raw));
       if (!found) {
-        const basic = c.req.path.startsWith('/dav');
+        const basic = c.req.path.startsWith('/dav') || c.req.path.startsWith('/remote.php/');
         throw new HttpError(401, 'unauthorized', basic ? { 'WWW-Authenticate': 'Basic realm="HX-CF-Drive"' } : undefined);
       }
       p = await narrowScope(c.env, found, c.req.header(SCOPE_HEADER));

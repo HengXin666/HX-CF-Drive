@@ -1,7 +1,8 @@
 /**
  * WebDAV (RFC 4918 子集), 挂在 /dav。认证: Basic, 用户名随意, 密码填 API 令牌。
  * 支持: OPTIONS PROPFIND PROPPATCH GET HEAD PUT MKCOL DELETE MOVE COPY LOCK UNLOCK
- * 客户端: rclone (vendor=other), RaiDrive, Windows 资源管理器, macOS Finder, Infuse, OpenList WebDAV 驱动
+ * 客户端: rclone (vendor=nextcloud 或 other), RaiDrive, Windows 资源管理器, macOS Finder, Infuse, OpenList WebDAV 驱动
+ * 同一套路由也挂在 /remote.php/dav/files/<user> (Nextcloud 形状), 分块上传见 davChunk.ts
  */
 import { Hono, type Context } from 'hono';
 import type { AppEnv, Env } from '../env';
@@ -16,19 +17,25 @@ import { EMPTY_SUMS, esc, hrefOf, ocMtime, ocSha1, propXml, proppatchMtime, type
 import { usedBytes } from '../services/stats';
 import { uploadStream } from '../services/upload';
 import { copyTree } from './api';
+import { davChunk } from './davChunk';
 
 export const dav = new Hono<AppEnv>();
 
-/** 挂到主应用 */
+/** 挂到主应用: /dav, 以及 Nextcloud 形状的 /remote.php/dav/files/<user> (rclone vendor=nextcloud) 与分块上传 */
 export function mountDav(app: Hono<AppEnv>) {
   app.route('/dav', dav);
+  app.route('/remote.php/dav/files/:user', dav);
+  app.route('/remote.php/dav/uploads/:user', davChunk);
 }
 type C = Context<AppEnv>;
 
-const PREFIX = '/dav';
+/** Nextcloud 形状的前缀 (user 段随意, 原样回给客户端) */
+const NC = /^\/remote\.php\/dav\/files\/[^/]+/;
+/** 本次请求的前缀: /dav 或 /remote.php/dav/files/<user>; href 要用同一个, 客户端按它算相对路径 */
+const prefixOf = (c: C) => NC.exec(new URL(c.req.url).pathname)?.[0] ?? '/dav';
 /** 没设 DAV_QUOTA_GB 时报告的总容量: TG 不限容量, 报 1 PiB, 客户端显示的剩余空间就是它减已用 */
 const DAV_UNLIMITED = 2 ** 50;
-const rel = (c: C) => decodeURIComponent(new URL(c.req.url).pathname.slice(PREFIX.length) || '/');
+const rel = (c: C) => decodeURIComponent(new URL(c.req.url).pathname.slice(prefixOf(c).length) || '/');
 
 async function nodeAt(c: C, path: string) {
   const p = c.get('principal');
@@ -41,13 +48,14 @@ function parentAndName(path: string) {
   return { parent: '/' + segs.join('/'), name };
 }
 
-/** Destination 头 → 相对路径 */
+/** Destination 头 → 相对路径; 两种前缀都认 */
 function destPath(c: C): string {
   const d = c.req.header('Destination');
   if (!d) throw new HttpError(400, 'Destination header required');
   const p = new URL(d, c.req.url).pathname;
-  if (!p.startsWith(PREFIX)) throw new HttpError(502, 'Destination outside /dav');
-  return decodeURIComponent(p.slice(PREFIX.length) || '/');
+  const m = NC.exec(p)?.[0] ?? (p === '/dav' || p.startsWith('/dav/') ? '/dav' : null);
+  if (!m) throw new HttpError(502, 'Destination outside /dav');
+  return decodeURIComponent(p.slice(m.length) || '/');
 }
 
 dav.options('/*', (c) =>
@@ -70,7 +78,7 @@ dav.on('PROPFIND', '/*', requireScope('read'), async (c) => {
   // 校验和: allprop (空请求体) 或点名要 oc:checksums (rclone vendor=nextcloud / owncloud) 时才 JOIN blobs, Finder 等不付这份行读
   const wantSums = !body.trim() || /checksums/i.test(body);
   const selfSums = wantSums && node.kind === 'file' && node.blob_id ? await blobSums(c.env, node.blob_id) : undefined;
-  const parts = [propXml(node, hrefOf(PREFIX, path, node.kind === 'dir'), selfSums)];
+  const parts = [propXml(node, hrefOf(prefixOf(c), path, node.kind === 'dir'), selfSums)];
   if (node.kind === 'dir' && /quota-(used|available)-bytes/.test(body)) {
     const used = await usedBytes(c.env, c.get('principal').rootId);
     const total = num(c.env.DAV_QUOTA_GB, 0) * 1024 ** 3 || DAV_UNLIMITED;
@@ -79,9 +87,9 @@ dav.on('PROPFIND', '/*', requireScope('read'), async (c) => {
   if (node.kind === 'dir' && depth !== '0') {
     const base = path.endsWith('/') ? path : path + '/';
     if (wantSums) {
-      for (const ch of await listChildrenSums(c.env, node.id)) parts.push(propXml(ch, hrefOf(PREFIX, base + ch.name, ch.kind === 'dir'), { sha256: ch.b_sha256, sha1: ch.b_sha1 }));
+      for (const ch of await listChildrenSums(c.env, node.id)) parts.push(propXml(ch, hrefOf(prefixOf(c), base + ch.name, ch.kind === 'dir'), { sha256: ch.b_sha256, sha1: ch.b_sha1 }));
     } else {
-      for (const ch of await listChildren(c.env, node.id)) parts.push(propXml(ch, hrefOf(PREFIX, base + ch.name, ch.kind === 'dir')));
+      for (const ch of await listChildren(c.env, node.id)) parts.push(propXml(ch, hrefOf(prefixOf(c), base + ch.name, ch.kind === 'dir')));
     }
   }
   return c.body(`<?xml version="1.0" encoding="utf-8"?>\n<D:multistatus xmlns:D="DAV:" xmlns:oc="http://owncloud.org/ns">${parts.join('')}</D:multistatus>`, 207, {
@@ -122,7 +130,7 @@ dav.on('PROPPATCH', '/*', requireScope('write'), async (c) => {
     forgetNode(node.id);
   }
   return c.body(
-    `<?xml version="1.0" encoding="utf-8"?>\n<D:multistatus xmlns:D="DAV:"><D:response><D:href>${esc(hrefOf(PREFIX, path, node.kind === 'dir'))}</D:href><D:propstat><D:prop/><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>`,
+    `<?xml version="1.0" encoding="utf-8"?>\n<D:multistatus xmlns:D="DAV:"><D:response><D:href>${esc(hrefOf(prefixOf(c), path, node.kind === 'dir'))}</D:href><D:propstat><D:prop/><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>`,
     207,
     { 'Content-Type': 'application/xml; charset=utf-8' },
   );
