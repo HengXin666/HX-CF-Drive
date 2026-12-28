@@ -10,6 +10,8 @@ import { ZoomImage } from './preview/ZoomImage';
 import { TextView } from './preview/TextView';
 import { MarkdownView } from './preview/MarkdownView';
 import { FileCard } from './preview/FileCard';
+import { MediaView } from './preview/MediaView';
+import { PlayerMenu } from './preview/PlayerMenu';
 
 export type { PreviewTarget };
 
@@ -60,6 +62,7 @@ export function Preview({ target, pos, onNav, onClose, onDownload, onOriginal }:
                 <Icon name={target.loading ? 'spinner' : 'image'} className={target.loading ? 'animate-spin' : undefined} /> 原图
               </Button>
             )}
+            {target && (kind === 'video' || kind === 'audio') && <PlayerMenu key={target.node.id} node={target.node} />}
             {target && (
               <Button size="sm" variant="outline" onClick={() => onDownload(target.node)}>
                 <Icon name="download" /> 下载
@@ -84,9 +87,9 @@ export function Preview({ target, pos, onNav, onClose, onDownload, onOriginal }:
           ) : kind === 'image' ? (
             <ZoomImage src={src!} alt={target.node.name} onSwipe={multi ? onNav : undefined} onError={() => setBroken(target.node.id)} />
           ) : kind === 'video' ? (
-            <video key={url} src={src} controls autoPlay className="max-h-[72vh] w-full rounded-lg bg-black" />
+            <MediaView key={url} node={target.node} src={src!} video />
           ) : kind === 'audio' ? (
-            <audio key={url} src={src} controls autoPlay className="w-full" />
+            <MediaView key={url} node={target.node} src={src!} video={false} />
           ) : kind === 'markdown' ? (
             <MarkdownView key={url} node={target.node} url={url} />
           ) : kind === 'code' || kind === 'text' ? (
