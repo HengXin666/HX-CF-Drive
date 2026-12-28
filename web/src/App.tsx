@@ -7,6 +7,7 @@ import { admin, ApiError, auth, fmtSize, me, type Stats } from './lib/api';
 import { clearImages } from './lib/imgcache';
 import { BUILD, hasUnseen, watchDeploys } from './lib/version';
 import { Files } from './pages/Files';
+import { prefetchIdle } from './prefetch';
 
 // 路由级代码分割 (#23): 只用文件页的人不用下载后台, 接口文档, 分享和回收站
 const Admin = lazy(() => import('./pages/Admin').then((m) => ({ default: m.Admin })));
@@ -55,6 +56,9 @@ export function App() {
       action: { label: '刷新', onClick: () => location.reload() },
     }));
   }, [authed]);
+
+  // 首屏渲染 2 秒后空闲预取上传, 弹窗等按需块
+  useEffect(() => { if (authed) prefetchIdle(); }, [authed]);
 
   // 先问自己有什么权限, 有 admin / stats 才拉用量 (统计是维护任务写的快照, 只在打开页面和后台操作后刷新)
   useEffect(() => {
