@@ -79,6 +79,12 @@ dav.on('PROPFIND', '/*', requireScope('read'), async (c) => {
   const node = await nodeAt(c, path);
   if (!node) return c.body(null, 404);
   const depth = c.req.header('Depth') ?? '1';
+  // 整棵树一次列出来行读不封顶, 按 RFC 4918 9.1 拒绝, 客户端会退回逐级 Depth: 1
+  if (depth.toLowerCase() === 'infinity') {
+    return c.body(`<?xml version="1.0" encoding="utf-8"?>\n<D:error xmlns:D="DAV:"><D:propfind-finite-depth/></D:error>`, 403, {
+      'Content-Type': 'application/xml; charset=utf-8',
+    });
+  }
   const parts = [propXml(node, path)];
   // RFC 4331 配额属性不属于 allprop, 只有请求体里点名要了才算 (rclone about, Finder, Windows 资源管理器会要)
   const body = c.req.header('Content-Length') === '0' ? '' : await c.req.text().catch(() => '');
