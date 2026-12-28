@@ -1,9 +1,9 @@
 // HX-UI 2 的适配层: 页面只从这里引组件, 换库或补库里缺的东西都在这一个文件里改。
 // 组件按入口单独引 (@hx/ui/ui/<name>), 不引根入口, 免得把图表和动效一起打进来。
 import { Button as HxButton } from '@hx/ui/ui/button';
-import { ConfirmDialog } from '@hx/ui/ui/confirm-dialog';
 import { Loader2 } from 'lucide-react';
 import { type ComponentProps, useEffect, useState } from 'react';
+import { lazyDialog } from './components/lazyDialog';
 
 export { Backdrop } from '@hx/ui/effects/backdrop';
 export { Alert, AlertDescription, AlertTitle } from '@hx/ui/ui/alert';
@@ -46,6 +46,9 @@ export interface ConfirmOptions {
 }
 
 // 命令式确认框: await confirmDialog({...}) 得到 true / false。宿主 <ConfirmDialogHost /> 放在外壳里一次
+// 库里的 ConfirmDialog 带全套 LDRS 加载动画, 第一次确认时才加载, 不进首屏
+const ConfirmDialog = lazyDialog(() => import('@hx/ui/ui/confirm-dialog').then((m) => m.ConfirmDialog), (p) => !!p.open);
+export const preloadConfirm = ConfirmDialog.preload;
 type Pending = ConfirmOptions & { resolve: (ok: boolean) => void };
 let push: ((p: Pending | null) => void) | null = null;
 
