@@ -19,6 +19,7 @@ import type { IconName } from '../icons';
 import { fromClipboard, fromDrop, fromInput } from '../lib/picker';
 import { download } from '../lib/transfer';
 import { invalidateDir, isMissing, patchDir, useDirList } from '../lib/dirCache';
+import { useHoverPrefetch } from '../lib/keys';
 import { getPrefs } from '../lib/compress';
 import {
   Button, cn, confirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Input, toast,
@@ -413,6 +414,9 @@ export function Files({ path, go, isAdmin }: { path: string; go: (p: string) => 
     : rows), [rows, needle, cat]);
   const list = searching ?? filtered;
   const dirCount = list.filter((n) => n.kind === 'dir').length;
+  // 悬停 / 聚焦 / 触屏按下目录时预取进缓存 (#50)
+  const box = useRef<HTMLDivElement>(null);
+  const hover = useHoverPrefetch(box, list, (n) => full(n).fullPath);
 
   const toolbar = (
     <>
@@ -522,7 +526,7 @@ export function Files({ path, go, isAdmin }: { path: string; go: (p: string) => 
           ? <><Meta icon="search">当前目录 {list.length} / {rows.length} 项匹配</Meta><button type="button" className="inline-flex items-center gap-1 text-brand hover:underline" onClick={() => void runSearch(true)}><Icon name="search" className="size-3.5" />搜索子目录</button><button type="button" className="inline-flex items-center gap-1 text-brand hover:underline" onClick={() => void runSearch()}><Icon name="search" className="size-3.5" />搜索全部文件</button></>
           : <><Meta icon="folder">{dirCount}</Meta><Meta icon="fileText">{list.length - dirCount}</Meta><span className="hidden items-center gap-1 sm:inline-flex"><Icon name="upload" className="size-3.5" />可拖入文件 / 文件夹或粘贴上传</span></>}
     >
-      <div
+      <div ref={box} {...hover}
         className={cn('relative rounded-xl transition-shadow', drag && 'ring-2 ring-brand ring-offset-4 ring-offset-background')}
         onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDrag(true); } }}
         onDragLeave={() => setDrag(false)}
