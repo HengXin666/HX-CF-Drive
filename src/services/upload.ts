@@ -202,7 +202,7 @@ export function chunkChannel(channels: string[], first: string, idx: number): st
 }
 
 /** 发一片, 返回未签名的回执 (进程内直接用, 对外由 putChunk 签名) */
-async function sendChunk(env: Env, t: Ticket, idx: number, body: ChunkBody, len: number): Promise<Receipt> {
+export async function sendChunk(env: Env, t: Ticket, idx: number, body: ChunkBody, len: number): Promise<Receipt> {
   const count = chunkCountOf(t.z, t.k);
   if (!Number.isInteger(idx) || idx < 0 || idx >= count) throw new HttpError(400, 'chunk index out of range');
   const want = expectedChunkSize(t.z, t.k, idx);

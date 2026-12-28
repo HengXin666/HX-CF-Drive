@@ -14,6 +14,9 @@ export interface NodeRow {
   deleted_at: number | null;
   /** 到期时间 (#22 TTL, 毫秒); 过了就返回 410, 维护时移进回收站 */
   expires_at?: number | null;
+  /** 派生件 (#42): 缩略图 / 预览图的 blob id, 没有为 null */
+  thumb_blob?: string | null;
+  preview_blob?: string | null;
 }
 
 /**
@@ -112,7 +115,7 @@ export async function listChildrenPage(env: Env, parentId: string, limit: number
   return { items, next: more ? items[items.length - 1].name : null };
 }
 
-const COLS = 'id, parent_id, name, kind, size, mime, blob_id, created_at, updated_at, deleted_at, expires_at';
+const COLS = 'id, parent_id, name, kind, size, mime, blob_id, created_at, updated_at, deleted_at, expires_at, thumb_blob, preview_blob';
 const nCols = COLS.split(', ').map((x) => 'n.' + x).join(', ');
 
 /** 整棵子树 (含自身, 未删除的), 一条递归 CTE 读完, 行读 ≈ 子树大小。最多返回 max 行 */
@@ -359,5 +362,8 @@ export function publicNode(n: NodeRow) {
     version: n.blob_id,
     /** 到期时间 (毫秒, #22); 没设为 null */
     expiresAt: n.expires_at ?? null,
+    /** 有缩略图 / 预览图 (#42), 用 ?v=thumb / ?v=preview 读; 没有时不输出 */
+    ...(n.thumb_blob ? { thumb: true } : {}),
+    ...(n.preview_blob ? { preview: true } : {}),
   };
 }

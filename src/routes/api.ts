@@ -18,6 +18,7 @@ import { cachedStats, invalidateStats, liveUsage, putStats, STAT_KEYS, usageFrom
 import { ensureParts, IMMUTABLE, loadBlob, serveNode } from '../services/serve';
 import { commitUpload, FORM_PASS_MIN, foldReceipts, initUpload, MULTIPART_TOO_LARGE, openMultipart, openTicket, openTicketBare, putChunk, uploadFormPass, uploadStream } from '../services/upload';
 import { type BatchReq, runBatch } from '../services/batch';
+import { DERIVED_CACHE, putDerived, serveVariant, variantOf } from '../services/derived';
 import { type Category, CATEGORIES, categorySql } from '../lib/category';
 import { trash } from './trash';
 
@@ -135,16 +136,17 @@ export async function copyPlan(env: Env, src: NodeRow, parentId: string, name: s
   for (const n of rows) ids.set(n.id, newId());
   const refs = new Map<string, number>();
   const values = rows.map((n) => {
-    if (n.blob_id) refs.set(n.blob_id, (refs.get(n.blob_id) ?? 0) + 1);
+    // 派生件 (#42) 跟着复制, 引用一起加
+    for (const b of [n.blob_id, n.thumb_blob, n.preview_blob]) if (b) refs.set(b, (refs.get(b) ?? 0) + 1);
     const top = n.id === src.id;
-    return [ids.get(n.id), top ? parentId : ids.get(n.parent_id!), top ? name : n.name, n.kind, n.size, n.mime, n.blob_id];
+    return [ids.get(n.id), top ? parentId : ids.get(n.parent_id!), top ? name : n.name, n.kind, n.size, n.mime, n.blob_id, n.thumb_blob ?? null, n.preview_blob ?? null];
   });
   const stmts: D1PreparedStatement[] = [];
   for (let i = 0; i < values.length; i += COPY_ROWS_PER_STMT) {
     stmts.push(env.DB.prepare(
-      `INSERT INTO nodes (id, parent_id, name, kind, size, mime, blob_id, created_at, updated_at)
+      `INSERT INTO nodes (id, parent_id, name, kind, size, mime, blob_id, thumb_blob, preview_blob, created_at, updated_at)
        SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]'),
-              json_extract(value, '$[4]'), json_extract(value, '$[5]'), json_extract(value, '$[6]'), ?2, ?2
+              json_extract(value, '$[4]'), json_extract(value, '$[5]'), json_extract(value, '$[6]'), json_extract(value, '$[7]'), json_extract(value, '$[8]'), ?2, ?2
        FROM json_each(?1)`,
     ).bind(JSON.stringify(values.slice(i, i + COPY_ROWS_PER_STMT)), t));
   }
@@ -293,6 +295,13 @@ api.on(['GET', 'HEAD'], '/files/:id/content', requireScope('read'), async (c) =>
   if (!a) throw new HttpError(404, 'not found');
   await assertAccess(c.env, c.get('principal'), a.node.id, a.ancestors);
   const node = a.node;
+  // ?v=thumb / ?v=preview: 派生件 (#42), 没有时 404
+  const variant = variantOf(c.req.query('v'));
+  if (variant) {
+    return serveVariant(c.env, node, variant, c.req.raw, {
+      download: c.req.query('download') === '1', cacheControl: DERIVED_CACHE, waitUntil: (p) => c.executionCtx.waitUntil(p),
+    });
+  }
   // ?v= 是当前版本: 同一个 URL 的内容永远不变, 浏览器可以一直用缓存 (覆盖上传后版本变了, URL 跟着变)
   const fresh = !!node.blob_id && c.req.query('v') === node.blob_id;
   return serveNode(c.env, node, c.req.raw, {
@@ -300,6 +309,19 @@ api.on(['GET', 'HEAD'], '/files/:id/content', requireScope('read'), async (c) =>
     cacheControl: fresh ? IMMUTABLE : undefined,
     waitUntil: (p) => c.executionCtx.waitUntil(p),
   });
+});
+
+/**
+ * 挂派生件 (#42): POST /files/:id/derived?v=thumb|preview, 原始 body (image/webp 或 image/jpeg, ≤ 2 MiB)。
+ * 单片原生直通 TG; 写 2 行 (blob + 节点), 替换已有派生件时旧 blob 减引用再多 1~2 行。秒传, WebDAV 上传的文件同样能挂
+ */
+api.post('/files/:id/derived', requireScope('write'), async (c) => {
+  const v = variantOf(c.req.query('v'));
+  if (!v) throw new HttpError(400, 'v must be thumb or preview');
+  const node = await locate(c, c.req.param('id'));
+  if (!c.req.raw.body) throw new HttpError(411, 'Content-Length required');
+  const n = await putDerived(c.env, node, v, c.req.raw.body, Number(c.req.header('Content-Length')), c.req.header('Content-Type') ?? '', c.get('principal').id);
+  return c.json({ node: publicNode(n) });
 });
 
 // ---------------- 上传 ----------------

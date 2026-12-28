@@ -38,15 +38,16 @@ export async function purgeNodes(env: Env, maxNodes: number, passes = 8): Promis
   const cutoff = trashCutoff(env);
   let done = 0;
   for (let pass = 0; pass < passes && done < maxNodes; pass++) {
-    const expired = await env.DB.prepare('SELECT id, kind, blob_id, deleted_at FROM nodes WHERE deleted_at IS NOT NULL AND deleted_at < ? LIMIT ?')
+    const expired = await env.DB.prepare('SELECT id, kind, blob_id, thumb_blob, preview_blob, deleted_at FROM nodes WHERE deleted_at IS NOT NULL AND deleted_at < ? LIMIT ?')
       .bind(cutoff, Math.min(200, maxNodes - done))
-      .all<{ id: string; kind: string; blob_id: string | null; deleted_at: number }>();
+      .all<{ id: string; kind: string; blob_id: string | null; thumb_blob: string | null; preview_blob: string | null; deleted_at: number }>();
     if (!expired.results.length) break;
     // 分享按 node_id 一条语句删完 (#23): shares.node_id 没有索引, 原来每个节点一条 DELETE 就要全表扫一次 shares。放在删节点之前, 与原顺序一致
     const stmts = [env.DB.prepare('DELETE FROM shares WHERE node_id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(expired.results.map((n) => n.id)))];
     for (const n of expired.results) {
       if (n.kind === 'dir') stmts.push(env.DB.prepare('UPDATE nodes SET deleted_at = ? WHERE parent_id = ? AND deleted_at IS NULL').bind(n.deleted_at, n.id));
-      if (n.blob_id) stmts.push(env.DB.prepare('UPDATE blobs SET ref_count = ref_count - 1 WHERE id = ?').bind(n.blob_id));
+      // 主 blob 和派生件 (#42) 各减一次引用
+      for (const b of [n.blob_id, n.thumb_blob, n.preview_blob]) if (b) stmts.push(env.DB.prepare('UPDATE blobs SET ref_count = ref_count - 1 WHERE id = ?').bind(b));
       stmts.push(env.DB.prepare('DELETE FROM nodes WHERE id = ?').bind(n.id));
     }
     await env.DB.batch(stmts);

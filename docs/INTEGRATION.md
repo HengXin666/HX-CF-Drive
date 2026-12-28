@@ -43,7 +43,8 @@ curl -X POST -H "Authorization: Bearer $ADMIN" -H "Content-Type: application/jso
 | POST | `/api/v1/fs/star` `{id或path, on}` | 加星 / 取消 (`on: false`); read scope 即可 |
 | POST | `/api/v1/fs/expire` `{id或path, expiresIn}` | 文件到期自动删除 (TTL): expiresIn 秒 (60 ~ 10 年), `null` 取消; 到期后访问返回 410, 定时维护移进回收站 (目录连同内容)。上传接口 (`/upload?expiresIn=`, `/uploads` 的 `expiresIn`, MCP `upload`) 也能直接带 |
 | GET | `/api/v1/fs/manifest?id=` | 分片清单 `{size, chunkSize, chunks: [{bot, fileId, size}]}`; 持有对应 Bot 令牌的客户端可直接从 TG 拉取 (read, 只限自己的子树; file_id 没有 Bot 令牌用不了) |
-| GET | `/api/v1/files/:id/content` | 读取内容, 支持 Range, `?download=1` |
+| GET | `/api/v1/files/:id/content` | 读取内容, 支持 Range, `?download=1`; `?v=thumb` / `?v=preview` 读缩略图 / 预览图 (#42), 没有时 404 (调用方回落原图) |
+| POST | `/api/v1/files/:id/derived?v=thumb\|preview` | 挂缩略图 (长边 320) / 预览图 (长边 2560) (#42): 原始 body, `image/webp` 或 `image/jpeg`, ≤ 2 MiB (超过 413), 单片直通 TG, 返回 `{node}`; 替换已有的会释放旧的。节点有派生件时带 `thumb: true` / `preview: true`。秒传, WebDAV 上传的文件同样能挂 |
 | POST | `/api/v1/upload?path=&rename=1` | 一次性上传: 原始 body + `?name=` (推荐; Worker 不碰字节, **≤ 一片 19 MiB**, 更大的回 413, 请用分片上传: 超过一片要在 Worker 里按片切字节, 约 1.2 ms/MB CPU, 见 #25), 或 multipart 字段 file: ≤ 64 KiB 的表单在 Worker 里解析 (可以多个文件); 更大的原样直通 TG (字节不进 Worker), 只能有一个文件且后面不能再有字段, 文件 ≤ 一片 19 MiB, 不符合的回 400 / 413 (review #25) |
 | POST | `/api/v1/uploads` | 分片上传: 初始化, 返回签名凭证 ticket 与公网分片地址 chunkUrl (v0.4) |
 | PUT | `/api/v1/uploads/chunk?i=&ticket=` | 分片上传: 传第 i 片, 返回签名回执 receipt。可以不带令牌, 只凭票据 (v0.4, 见下文 "只凭票据直传") |
@@ -51,7 +52,7 @@ curl -X POST -H "Authorization: Bearer $ADMIN" -H "Content-Type: application/jso
 | POST | `/api/v1/uploads/commit` `{ticket, receipts, folds}` | 分片上传: 提交回执和聚合回执 |
 | POST/GET/DELETE | `/api/v1/shares` | 分享链接 (创建时可带 `remark`) |
 | PATCH | `/api/v1/shares/:id` `{password, expiresIn, disabled, remark, maxDownloads, resetDownloads}` | 编辑分享, 只改传了的字段; `password: null` 去掉密码, `expiresIn: null` 永久, 停用后访问返回 410; `maxDownloads` 下载次数上限 (创建时也能带, `null` 不限也不计数), 用完返回 410, `resetDownloads: true` 清零 |
-| GET | `/f/:id/:name?e=&s=` | 签名直链 (公开) |
+| GET | `/f/:id/:name?e=&s=` | 签名直链 (公开); 加 `&v=thumb` / `&v=preview` 用同一个签名读缩略图 / 预览图 |
 | GET | `/random?dir=&orientation=auto\|landscape\|portrait&type=img\|url` | 随机图 (公开, **默认关闭**): 设了 `RANDOM_DIR` (如 `/random`) 才开放, 只取该目录子树里的图片; `dir` 是其下的子目录。方向按子目录约定: `landscape` / `portrait` (或 `横屏` / `竖屏`), `auto` 按 UA (手机取竖屏), 对应子目录没有图时退回全部。`type=img` 302 到 1 小时有效的直链, `type=url` 返回 `{url, name, orientation}` |
 | GET | `/s/:id?path=子路径` | 分享 (公开); 有密码时用 `X-Share-Password` 头 (也接受 `?p=`, 但会进日志和历史), 连错 10 次锁 15 分钟。浏览器打开 (`Accept: text/html`) 时返回页面 (v0.4): 密码输入, 文件夹列表, 下载按钮; `?download=1` 下载, `?raw=1` 照旧返回 JSON / 文件本身。页面里的密码表单 `POST /s/:id` (表单字段 `p`, `path`), 输对后发一个只对该分享有效 1 天的 HttpOnly Cookie, 之后的链接不带密码 |
 | GET | `/api/v1/admin/export?table=&after=&limit=` | 元数据导出 (admin): 不带 table 返回表名列表; 带 table 返回一页 `{rows, next}` (≤ 2000 行), 下一页带 `after=<next 的 JSON>`。备份含 Bot Token 和令牌哈希 |
