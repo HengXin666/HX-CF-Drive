@@ -4,13 +4,7 @@ import { Icon } from '../components/Icon';
 import { fileIcon } from '../icons';
 import { fmtSize, type Node } from '../lib/api';
 import { Backdrop, Button, Card, Input } from '../ui';
-import { BASE } from './serve';
-
-/** 当前地址是否是直链或分享页 */
-export function publicKind(): 'f' | 's' | null {
-  const p = location.pathname.startsWith(BASE) ? location.pathname.slice(BASE.length) : '';
-  return /^f\//.test(p) ? 'f' : /^s\//.test(p) ? 's' : null;
-}
+import { BASE, publicKind } from './serve';
 
 type View =
   | { t: 'loading' }
