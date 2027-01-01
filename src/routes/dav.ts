@@ -120,13 +120,24 @@ dav.put('/*', requireScope('write'), async (c) => {
   if (!dir || dir.kind !== 'dir') return c.body(null, 409);
   const len = Number(c.req.header('Content-Length') ?? NaN);
   if (!Number.isFinite(len)) return c.body('Content-Length required (chunked PUT not supported)', 411);
-  const existed = !!(await childByName(c.env, dir.id, name));
-  // 条件请求: If-None-Match: * 只允许新建 (已存在回 412, 不覆盖), If-Match: * 只允许覆盖 (不存在回 412)。
-  // 部分同步客户端用 PUT + If-None-Match: * 探测"安全防覆盖", 不实现会直接停止同步
-  const ifNoneMatch = c.req.header('If-None-Match')?.trim();
-  if (ifNoneMatch === '*' && existed) return c.body(null, 412);
-  const ifMatch = c.req.header('If-Match')?.trim();
-  if (ifMatch === '*' && !existed) return c.body(null, 412);
+  const existing = await childByName(c.env, dir.id, name);
+  const existed = !!existing;
+  // 条件请求 (RFC 9110): 部分同步客户端用 PUT + If-None-Match / If-Match 探测"安全防覆盖", 不实现会停止同步。
+  // ETag 与 PROPFIND 返回的 getetag 保持一致 (文件的 blob_id)
+  const etag = existing?.blob_id ? `"${existing.blob_id}"` : null;
+  const tagsOf = (v: string) => v.split(',').map((s) => s.trim().replace(/^W\//, ''));
+  const ifNoneMatch = c.req.header('If-None-Match');
+  if (ifNoneMatch && existed) {
+    const tags = tagsOf(ifNoneMatch);
+    if (tags.includes('*') || (etag !== null && tags.includes(etag))) return c.body(null, 412);
+  }
+  const ifMatch = c.req.header('If-Match');
+  if (ifMatch) {
+    if (!existed) return c.body(null, 412);
+    const tags = tagsOf(ifMatch);
+    if (!tags.includes('*') && (etag === null || !tags.includes(etag))) return c.body(null, 412);
+  }
+  if ((c.req.header('Overwrite') ?? '').toUpperCase() === 'F' && existed) return c.body(null, 412);
   const body = c.req.raw.body ?? new ReadableStream({ start: (ctl) => ctl.close() });
   await uploadStream(c.env, p, { parentId: dir.id, parent: dir, name, size: len, mime: c.req.header('Content-Type') || undefined, overwrite: true }, body);
   return c.body(null, existed ? 204 : 201);
