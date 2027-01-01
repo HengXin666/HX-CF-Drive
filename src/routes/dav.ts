@@ -69,6 +69,29 @@ dav.options('/*', (c) =>
   c.body(null, 200, { DAV: '1, 2', Allow: 'OPTIONS, PROPFIND, PROPPATCH, GET, HEAD, PUT, MKCOL, DELETE, MOVE, COPY, LOCK, UNLOCK', 'MS-Author-Via': 'DAV' }),
 );
 
+/**
+ * PUT 前置条件判定 (RFC 9110): 返回 true 表示应回 412 且不写入。
+ * 部分同步客户端 (如 Novelia) 用 PUT + If-None-Match / If-Match 探测"安全防覆盖", 不实现会直接停止同步。
+ * ETag 与 PROPFIND 返回的 getetag 保持一致 (文件的 blob_id); Overwrite: F 是部分客户端的非标准用法。
+ */
+export function putPreconditionFailed(
+  existing: { blob_id: string | null } | null,
+  h: { ifNoneMatch?: string | null; ifMatch?: string | null; overwrite?: string | null },
+): boolean {
+  const etag = existing?.blob_id ? `"${existing.blob_id}"` : null;
+  const tagsOf = (v: string) => v.split(',').map((s) => s.trim().replace(/^W\//, ''));
+  if (h.ifNoneMatch) {
+    const tags = tagsOf(h.ifNoneMatch);
+    if (existing && (tags.includes('*') || (etag !== null && tags.includes(etag)))) return true;
+  }
+  if (h.ifMatch) {
+    if (!existing) return true;
+    const tags = tagsOf(h.ifMatch);
+    if (!tags.includes('*') && (etag === null || !tags.includes(etag))) return true;
+  }
+  return (h.overwrite ?? '').toUpperCase() === 'F' && !!existing;
+}
+
 dav.on('PROPFIND', '/*', requireScope('read'), async (c) => {
   const path = rel(c);
   const node = await nodeAt(c, path);
@@ -120,7 +143,11 @@ dav.put('/*', requireScope('write'), async (c) => {
   if (!dir || dir.kind !== 'dir') return c.body(null, 409);
   const len = Number(c.req.header('Content-Length') ?? NaN);
   if (!Number.isFinite(len)) return c.body('Content-Length required (chunked PUT not supported)', 411);
-  const existed = !!(await childByName(c.env, dir.id, name));
+  const existing = await childByName(c.env, dir.id, name);
+  const existed = !!existing;
+  if (putPreconditionFailed(existing, { ifNoneMatch: c.req.header('If-None-Match'), ifMatch: c.req.header('If-Match'), overwrite: c.req.header('Overwrite') })) {
+    return c.body(null, 412);
+  }
   const body = c.req.raw.body ?? new ReadableStream({ start: (ctl) => ctl.close() });
   await uploadStream(c.env, p, { parentId: dir.id, parent: dir, name, size: len, mime: c.req.header('Content-Type') || undefined, overwrite: true }, body);
   return c.body(null, existed ? 204 : 201);
