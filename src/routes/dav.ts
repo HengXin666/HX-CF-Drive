@@ -121,6 +121,12 @@ dav.put('/*', requireScope('write'), async (c) => {
   const len = Number(c.req.header('Content-Length') ?? NaN);
   if (!Number.isFinite(len)) return c.body('Content-Length required (chunked PUT not supported)', 411);
   const existed = !!(await childByName(c.env, dir.id, name));
+  // 条件请求: If-None-Match: * 只允许新建 (已存在回 412, 不覆盖), If-Match: * 只允许覆盖 (不存在回 412)。
+  // 部分同步客户端用 PUT + If-None-Match: * 探测"安全防覆盖", 不实现会直接停止同步
+  const ifNoneMatch = c.req.header('If-None-Match')?.trim();
+  if (ifNoneMatch === '*' && existed) return c.body(null, 412);
+  const ifMatch = c.req.header('If-Match')?.trim();
+  if (ifMatch === '*' && !existed) return c.body(null, 412);
   const body = c.req.raw.body ?? new ReadableStream({ start: (ctl) => ctl.close() });
   await uploadStream(c.env, p, { parentId: dir.id, parent: dir, name, size: len, mime: c.req.header('Content-Type') || undefined, overwrite: true }, body);
   return c.body(null, existed ? 204 : 201);
